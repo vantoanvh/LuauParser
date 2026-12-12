@@ -13,7 +13,7 @@
   </ul>
 </div>
 
-![Ver](https://img.shields.io/badge/version-v0.735-blue?style=plastic)
+![Ver](https://img.shields.io/badge/version-v0.750-blue?style=plastic)
 [![License](https://img.shields.io/badge/license-MIT-97ca00?style=plastic)](https://github.com/vantoanvh/LuauParser/blob/main/LICENSE)
 [![Docs](https://img.shields.io/badge/documentation-online-red?style=plastic&logo=github)](https://vantoanvh.github.io/LuauParser)
 [![Release](https://img.shields.io/badge/release-latest-darkblue?style=plastic&logo=luau&logoColor=white)](https://github.com/vantoanvh/LuauParser/releases/latest)
@@ -31,23 +31,23 @@ A complete port of **[Parser.cpp](https://github.com/luau-lang/luau/blob/master/
 This Lua*u* parser is primarily intended for plugin development and for building Lua*u* compilers or tooling.<br>
 It provides detailed syntax through both **AST** and **CST**, making it well suited for advanced language tooling such as *linters, formatters, highlighter, refactoring tools,* or even a full *luau compiler/transpiler.*
 
-You can also change the FFlags in the the LuauParser code, like the new `classes` feature in luau.
+Every rollout FFlag is treated as enabled, the same as the Luau CLI defaults. The only switch left is the new `classes` feature in luau, you can turn it on with the `userDefinedClasses` option.
 
 ## Performance
 
 This parser is fast because it uses a simple singleton-style procedural design. It just resets its internal variables and runs, avoiding the overhead of more complex architectures.
 
-Testing: jecs.luau and LuauParser source code
+Testing: LuauParser source code
 | Parser | Mean | Throughput |
 |---|---:|---:|
-| LuauParser ( AST only ) | 44.311 ms | 4.088 MB/s |
-| poke | 43.616 ms | 4.154 MB/s |
+| LuauParser ( AST only ) | 43.738 ms | 4.838 MB/s |
+| poke | 43.377 ms | 4.879 MB/s |
 
 ## Code Examples
 ```luau
 local Parser = require(path.to.LuauParser)
 
-local success, result = Parser.parse('const foo: (string, ...number) -> (...any) = 123i')
+local success, result = Parser.parse('const foo: (string, ...number) -> (...any) = 123')
 
 if success then
 	print(result.root) -- do anything you want
