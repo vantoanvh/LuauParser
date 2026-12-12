@@ -680,9 +680,7 @@ const function lexemeToString(t: number, data: string?, codepoint: number?): str
 		return "'{{', which is invalid (did you mean '\\{'?)"
 	elseif t == BrokenUnicode then
 		if codepoint then
-			const confusable = Confusables[codepoint]
-
-			if confusable then
+			if const confusable = Confusables[codepoint] then
 				return `Unicode character {string.format("U+%x", codepoint)} (did you mean '{confusable}'?)`
 			end
 
@@ -2209,9 +2207,7 @@ const function parseTypeSuffix(type_: Syntax.AstType?, beginLine: number, beginC
 
 			const oldRecursion = RecursionCounter
 
-			const typePart = (Parser.parseSimpleType(false, false))
-
-			if typePart then
+			if const typePart = (Parser.parseSimpleType(false, false)) then
 				table.insert(parts, typePart)
 			end
 
@@ -2242,9 +2238,7 @@ const function parseTypeSuffix(type_: Syntax.AstType?, beginLine: number, beginC
 
 			const oldRecursion = RecursionCounter
 
-			const typePart = (Parser.parseSimpleType(false, false))
-
-			if typePart then
+			if const typePart = (Parser.parseSimpleType(false, false)) then
 				table.insert(parts, typePart)
 			end
 
@@ -3117,9 +3111,7 @@ const function parseNameExpr(context: string): Syntax.AstExprLocal | Syntax.AstE
 		begin = vector.create(startLine, startColumn),
 		end_ = vector.create(endLine, endColumn),
 	}
-	const local_ = LocalMap[name]
-
-	if local_ then
+	if const local_ = LocalMap[name] then
 		if local_.functionDepth < (TypeFunctionDepth or 0) then
 			return reportExprError(currentLocation(), {}, "Type function cannot reference outer local '%s'", local_.name)
 		end
@@ -4059,9 +4051,7 @@ const function parseString(): Syntax.AstExprConstantString | Syntax.AstExprError
 		originalString = TokenString
 	end
 
-	const value = parseCharArray()
-
-	if value then
+	if const value = parseCharArray() then
 		const node = {
 			kind = "ExprConstantString",
 			location = location,
@@ -4469,9 +4459,7 @@ const function parseClassStat(
 	local nameExpr: Syntax.AstExpr? = nil
 
 	if declModifier == "None" then
-		const existing = LocalMap[className.name.value]
-
-		if existing then
+		if const existing = LocalMap[className.name.value] then
 			if existing.functionDepth < TypeFunctionDepth then
 				return reportStatError(
 					currentLocation(),
@@ -4544,9 +4532,7 @@ const function parseClassStat(
 				propType = parseType()
 			end
 
-			const nameError = getClassFieldNameError(propName.name.value, access)
-
-			if nameError then
+			if const nameError = getClassFieldNameError(propName.name.value, access) then
 				report(propName.location, "%s", nameError)
 			elseif string.sub(propName.name.value, 1, 2) == "__" then
 				report(propName.location, "Class properties cannot start with '__'")
@@ -4622,9 +4608,7 @@ const function parseClassStat(
 				report(selfAnnotation.location, "The 'self' parameter cannot have a type annotation")
 			end
 
-			const nameError = getClassFieldNameError(methodName, methodAccess)
-
-			if nameError then
+			if const nameError = getClassFieldNameError(methodName, methodAccess) then
 				report(methodNameLocation, "%s", nameError)
 			elseif string.sub(methodName, 1, 2) == "__" then
 				if DisallowedClassMetamethods[methodName] then
@@ -5935,9 +5919,7 @@ const function parseDeclaration(start: Syntax.Location, attributes: Syntax.Attrs
 		} :: Syntax.AstStatDeclareExternType
 	end
 
-	const globalName = parseNameOpt("global variable name")
-
-	if globalName then
+	if const globalName = parseNameOpt("global variable name") then
 		expectAndConsume(Colon, "global variable declaration")
 
 		const type_ = parseType(true)
@@ -6948,15 +6930,11 @@ const function parseNumber(): Syntax.AstExprConstantNumber | Syntax.AstExprError
 			parseResult = ParseResultHexOverflow
 			value = 0
 		else
-			const v = tonumber(cleanData)
-
-			if v then
+			if const v = tonumber(cleanData) then
 				value = v
 
 				if significant ~= "0" then
-					const firstNibble = HexVal[string.byte(significant, 1)]
-
-					if firstNibble then
+					if const firstNibble = HexVal[string.byte(significant, 1)] then
 						const headBits = if firstNibble >= 8
 							then 4
 							elseif firstNibble >= 4 then 3
@@ -7012,9 +6990,7 @@ const function parseNumber(): Syntax.AstExprConstantNumber | Syntax.AstExprError
 			parseResult = ParseResultBinOverflow
 			value = 0
 		else
-			const v = tonumber(content, 2)
-
-			if v then
+			if const v = tonumber(content, 2) then
 				value = v
 
 				const bitLength = #significant
@@ -7511,9 +7487,7 @@ const function parseStat(): Syntax.AstStat
 		return parseAssignment(expr)
 	end
 
-	const operator = CompoundLookup[TokenType]
-
-	if operator then
+	if const operator = CompoundLookup[TokenType] then
 		return parseCompoundAssignment(expr, operator)
 	end
 
@@ -7858,9 +7832,7 @@ const function parseSimpleType(allowPack: boolean, inDeclarationContext: boolean
 			begin = vector.create(startLine, startColumn),
 			end_ = vector.create(startEndLine, startEndColumn),
 		}
-		const chars = parseCharArray()
-
-		if chars then
+		if const chars = parseCharArray() then
 			const node = {
 				kind = "TypeSingletonString",
 				location = location,
