@@ -1,4 +1,9 @@
+--!optimize 2
 --!strict
+
+--[[
+	AST, CST, token and option types produced and consumed by the Luau parser.
+]]
 
 export type Position = vector
 
@@ -7,69 +12,70 @@ export type Location = {
 	end_: Position,
 }
 
-
 export type AstName = {
 	value: string,
 }
 
-export type AstExpr = AstExprGroup
-| AstExprConstantNil
-| AstExprConstantBool
-| AstExprConstantNumber
-| AstExprConstantInteger
-| AstExprConstantString
-| AstExprLocal
-| AstExprGlobal
-| AstExprVarargs
-| AstExprCall
-| AstExprIndexName
-| AstExprIndexExpr
-| AstExprFunction
-| AstExprTable
-| AstExprUnary
-| AstExprBinary
-| AstExprTypeAssertion
-| AstExprIfElse
-| AstExprInterpString
-| AstExprInstantiate
-| AstExprError
+export type AstExpr =
+	AstExprGroup
+	| AstExprConstantNil
+	| AstExprConstantBool
+	| AstExprConstantNumber
+	| AstExprConstantString
+	| AstExprLocal
+	| AstExprGlobal
+	| AstExprVarargs
+	| AstExprCall
+	| AstExprIndexName
+	| AstExprIndexExpr
+	| AstExprFunction
+	| AstExprTable
+	| AstExprUnary
+	| AstExprBinary
+	| AstExprTypeAssertion
+	| AstExprIfElse
+	| AstExprInterpString
+	| AstExprInstantiate
+	| AstExprError
 
-export type AstStat = AstStatBlock
-| AstStatIf
-| AstStatWhile
-| AstStatRepeat
-| AstStatBreak
-| AstStatContinue
-| AstStatReturn
-| AstStatExpr
-| AstStatLocal
-| AstStatFor
-| AstStatForIn
-| AstStatAssign
-| AstStatCompoundAssign
-| AstStatFunction
-| AstStatLocalFunction
-| AstStatTypeAlias
-| AstStatTypeFunction
-| AstStatDeclareGlobal
-| AstStatDeclareFunction
-| AstStatDeclareExternType
-| AstStatClass
-| AstStatError
+export type AstStat =
+	AstStatBlock
+	| AstStatIf
+	| AstStatWhile
+	| AstStatRepeat
+	| AstStatBreak
+	| AstStatContinue
+	| AstStatReturn
+	| AstStatExpr
+	| AstStatLocal
+	| AstStatFor
+	| AstStatForIn
+	| AstStatAssign
+	| AstStatCompoundAssign
+	| AstStatFunction
+	| AstStatLocalFunction
+	| AstStatTypeAlias
+	| AstStatTypeFunction
+	| AstStatDeclareGlobal
+	| AstStatDeclareFunction
+	| AstStatDeclareExternType
+	| AstStatClass
+	| AstStatError
 
 export type AstTypePack = AstTypePackExplicit | AstTypePackVariadic | AstTypePackGeneric
 
-export type AstType = AstTypeReference
-| AstTypeTable
-| AstTypeFunction
-| AstTypeTypeof
-| AstTypeUnion
-| AstTypeIntersection
-| AstTypeSingletonBool
-| AstTypeSingletonString
-| AstTypeGroup
-| AstTypeError
-| AstTypeOptional
+export type AstType =
+	AstTypeReference
+	| AstTypeTable
+	| AstTypeFunction
+	| AstTypeTypeof
+	| AstTypeUnion
+	| AstTypeIntersection
+	| AstTypeSingletonBool
+	| AstTypeSingletonString
+	| AstTypeGroup
+	| AstTypeError
+	| AstTypeOptional
 
 export type AstTypeList = {
 	types: { AstType },
@@ -147,16 +153,7 @@ export type AstExprConstantNumber = {
 	kind: "ExprConstantNumber",
 	location: Location,
 	value: number,
-	parseResult: "Ok" | "Imprecise" | "HexOverflow" | "BinOverflow" | "IntOverflow" | "Malformed",
-}
-
-export type AstExprConstantInteger = {
-	cstNode: CstExprConstantInteger?,
-	kind: "ExprConstantInteger",
-	location: Location,
-	low: number,
-	high: number,
-	parseResult: "Ok" | "Imprecise" | "HexOverflow" | "BinOverflow" | "IntOverflow" | "Malformed",
+	parseResult: "Ok" | "Imprecise" | "HexOverflow" | "BinOverflow" | "Malformed",
 }
 
 export type AstExprConstantString = {
@@ -194,6 +191,7 @@ export type AstExprCall = {
 	self: boolean,
 	typeArguments: { AstTypeOrPack },
 	argLocation: Location,
+	tableCall: boolean,
 }
 
 export type AstExprIndexName = {
@@ -204,6 +202,7 @@ export type AstExprIndexName = {
 	indexLocation: Location,
 	opPosition: Position,
 	op: number,
+	privateAccess: boolean,
 }
 
 export type AstExprIndexExpr = {
@@ -288,6 +287,10 @@ export type AstExprIfElse = {
 	trueExpr: AstExpr,
 	hasElse: boolean,
 	falseExpr: AstExpr,
+	conditionLocal: AstLocal?,
+	conditionIsConst: boolean?,
+	conditionKeywordLocation: Location?,
+	conditionEqualsLocation: Location?,
 }
 
 export type AstExprInterpString = {
@@ -315,6 +318,7 @@ export type AstStatBlock = {
 }
 
 export type AstStatIf = {
+	cstNode: CstStatIf?,
 	kind: "StatIf",
 	location: Location,
 	condition: AstExpr,
@@ -322,16 +326,25 @@ export type AstStatIf = {
 	elsebody: AstStat?,
 	thenLocation: Location?,
 	elseLocation: Location?,
+	conditionLocal: AstLocal?,
+	conditionIsConst: boolean?,
+	conditionKeywordLocation: Location?,
+	conditionEqualsLocation: Location?,
 	hasSemicolon: boolean?,
 }
 
 export type AstStatWhile = {
+	cstNode: CstStatWhile?,
 	kind: "StatWhile",
 	location: Location,
 	condition: AstExpr,
 	body: AstStatBlock,
 	hasDo: boolean,
 	doLocation: Location,
+	conditionLocal: AstLocal?,
+	conditionIsConst: boolean?,
+	conditionKeywordLocation: Location?,
+	conditionEqualsLocation: Location?,
 	hasSemicolon: boolean?,
 }
 
@@ -348,13 +361,13 @@ export type AstStatRepeat = {
 export type AstStatBreak = {
 	kind: "StatBreak",
 	location: Location,
-	hasSemicolon: boolean?
+	hasSemicolon: boolean?,
 }
 
 export type AstStatContinue = {
 	kind: "StatContinue",
 	location: Location,
-	hasSemicolon: boolean?
+	hasSemicolon: boolean?,
 }
 
 export type AstStatReturn = {
@@ -364,11 +377,12 @@ export type AstStatReturn = {
 	list: { AstExpr },
 	hasSemicolon: boolean?,
 }
+
 export type AstStatExpr = {
 	kind: "StatExpr",
 	location: Location,
 	expr: AstExpr,
-	hasSemicolon: boolean?
+	hasSemicolon: boolean?,
 }
 
 export type AstStatLocal = {
@@ -529,6 +543,8 @@ export type AstDeclaredExternTypeProperty = {
 	access: AstTableAccess,
 }
 
+export type AstClassAccess = "Public" | "Private"
+
 export type AstClassProperty = {
 	kind: "ClassProperty",
 	qualifierLocation: Location,
@@ -536,6 +552,7 @@ export type AstClassProperty = {
 	nameLocation: Location,
 	typeColonLocation: Location?,
 	type: AstType?,
+	access: AstClassAccess,
 }
 
 export type AstClassMethod = {
@@ -545,17 +562,21 @@ export type AstClassMethod = {
 	functionName: AstName,
 	nameLocation: Location,
 	func: AstExprFunction,
+	access: AstClassAccess,
 }
 
 export type AstClassMember = AstClassProperty | AstClassMethod
 
+export type AstStatClassDeclModifier = "None" | "Local" | "Const" | "Export"
+
 export type AstStatClass = {
 	kind: "StatClass",
 	location: Location,
-	name: AstLocal,
+	exprName: AstExpr?,
+	localName: AstLocal?,
 	super: AstExpr?,
 	members: { AstClassMember },
-	exported: boolean,
+	declModifier: AstStatClassDeclModifier,
 	open: boolean,
 	hasSemicolon: boolean?,
 }
@@ -696,6 +717,7 @@ export type Binding = {
 }
 
 export type BindingList = { Binding }
+
 export type Attrs = { AstAttr }
 
 export type CstAttr = {
@@ -724,11 +746,6 @@ export type CstExprGroup = {
 
 export type CstExprConstantNumber = {
 	kind: "CstExprConstantNumber",
-	value: string?,
-}
-
-export type CstExprConstantInteger = {
-	kind: "CstExprConstantInteger",
 	value: string?,
 }
 
@@ -804,6 +821,7 @@ export type CstExprIfElse = {
 	thenPosition: Position,
 	elsePosition: Position,
 	isElseIf: boolean,
+	annotationColonPosition: Position?,
 }
 
 export type CstExprInterpString = {
@@ -826,6 +844,16 @@ export type CstStatDo = {
 export type CstStatRepeat = {
 	kind: "CstStatRepeat",
 	untilPosition: Position,
+}
+
+export type CstStatIf = {
+	kind: "CstStatIf",
+	annotationColonPosition: Position?,
+}
+
+export type CstStatWhile = {
+	kind: "CstStatWhile",
+	annotationColonPosition: Position?,
 }
 
 export type CstStatReturn = {
@@ -985,14 +1013,15 @@ export type CstTypePackGeneric = {
 	ellipsisPosition: Position,
 }
 
-export type AstNode = AstExpr
-| AstStat
-| AstType
-| AstTypePack
-| AstGenericType
-| AstGenericTypePack
-| AstAttr
-| AstLocal
+export type AstNode =
+	AstExpr
+	| AstStat
+	| AstType
+	| AstTypePack
+	| AstGenericType
+	| AstGenericTypePack
+	| AstAttr
+	| AstLocal
 
 export type ParseError = {
 	location: Location,
@@ -1003,6 +1032,7 @@ export type Options = {
 	allowDeclarationSyntax: boolean?,
 	captureComments: boolean?,
 	noErrorLimit: boolean?,
+	userDefinedClasses: boolean?,
 	parseFragment: {
 		localMap: { [string]: AstLocal? },
 		localStack: { AstLocal? },
@@ -1028,8 +1058,8 @@ export type HotComment = {
 }
 
 export type FunctionState = {
-	vararg: boolean,
-	loopDepth: number,
+	Vararg: boolean,
+	LoopDepth: number,
 }
 
 export type Result = {

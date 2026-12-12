@@ -1,36 +1,102 @@
 --!optimize 2
 --!strict
 --!native
-
--- // Parser Settings
-
-const Flags = {
-	LuauIntegerType2 = false,
-	LuauExportValueSyntax = false,
-	DebugLuauNoInline = false,
-	DebugLuauUserDefinedClasses = false,
-	LuauAllowGlobalDeclarationToBeCalledClass = false,
-	LuauDisallowExternClassInTypeDefinitions = false,
-	LuauStoreConstKeywordBegin = true,
-	LuauTrackPrefixLocal = false,
-	LuauNoDuplicateBinaryPrefix = false,
-	LuauSingleTypeOptionalPackReturnsAttributeParens = false,
-}
+--[[
+	Parses Luau source into an AST with error recovery, comments and optional CST data, following the Luau C++ parser and lexer.
+]]
 
 const LuauRecursionLimit = 1000
 const LuauTypeLengthLimit = 1000
 const LuauParseErrorLimit = 100
 
--- // Requires modules
-
 const Confusables = require"@self/Confusables"
 const Syntax = require"@self/Syntax"
 
-const EmptyArray = table.freeze({})
+const Eof = 0
+const Bang = 33
+const Hash = 35
+const Percent = 37
+const Ampersand = 38
+const OpenParen = 40
+const CloseParen = 41
+const Star = 42
+const Plus = 43
+const Comma = 44
+const Minus = 45
+const Dot = 46
+const Slash = 47
+const Colon = 58
+const Semicolon = 59
+const Less = 60
+const Assign = 61
+const Greater = 62
+const Question = 63
+const OpenBracket = 91
+const CloseBracket = 93
+const Caret = 94
+const OpenBrace = 123
+const Pipe = 124
+const CloseBrace = 125
+const Tilde = 126
+const Equal = 257
+const LessEqual = 258
+const GreaterEqual = 259
+const NotEqual = 260
+const Dot2 = 261
+const Dot3 = 262
+const SkinnyArrow = 263
+const DoubleColon = 264
+const FloorDiv = 265
+const InterpStringBegin = 266
+const InterpStringMid = 267
+const InterpStringEnd = 268
+const InterpStringSimple = 269
+const AddAssign = 270
+const SubAssign = 271
+const MulAssign = 272
+const DivAssign = 273
+const FloorDivAssign = 274
+const ModAssign = 275
+const PowAssign = 276
+const ConcatAssign = 277
+const RawString = 278
+const QuotedString = 279
+const Number = 280
+const Name = 281
+const Comment = 282
+const BlockComment = 283
+const Attribute = 284
+const AttributeOpen = 285
+const BrokenString = 286
+const BrokenComment = 287
+const BrokenUnicode = 288
+const BrokenInterpDoubleBrace = 289
+const ReservedAnd = 291
+const ReservedBreak = 292
+const ReservedDo = 293
+const ReservedElse = 294
+const ReservedElseif = 295
+const ReservedEnd = 296
+const ReservedFalse = 297
+const ReservedFor = 298
+const ReservedFunction = 299
+const ReservedIf = 300
+const ReservedIn = 301
+const ReservedLocal = 302
+const ReservedNil = 303
+const ReservedNot = 304
+const ReservedOr = 305
+const ReservedRepeat = 306
+const ReservedReturn = 307
+const ReservedThen = 308
+const ReservedTrue = 309
+const ReservedUntil = 310
+const ReservedWhile = 311
+const ReservedLimit = 312
 
-local hotcommentHeader = true
+const EmptyArray: { never } = {}
 
--- // String types
+local HotCommentHeader = true
 
 const BraceType = {
 	InterpolatedString = 0,
@@ -44,70 +110,78 @@ const QuoteStyle = {
 	Unquoted = 3,
 }
 
-const CstQuotes = {
-	QuotedSingle = 0, -- ''
-	QuotedDouble = 1, -- ""
-	QuotedRaw = 2, -- [[]]
-	QuotedInterp = 3, -- ``
+const UnaryOp = {
+	Not = 0,
+	Minus = 1,
+	Len = 2,
 }
 
--- // Lookup for keywords
+const CstQuotes = {
+	QuotedSingle = 0,
+	QuotedDouble = 1,
+	QuotedRaw = 2,
+	QuotedInterp = 3,
+}
+
 const ReversedKeywords = {
-	[291] = "and",
-	[292] = "break",
-	[293] = "do",
-	[294] = "else",
-	[295] = "elseif",
-	[296] = "end",
-	[297] = "false",
-	[298] = "for",
-	[299] = "function",
-	[300] = "if",
-	[301] = "in",
-	[302] = "local",
-	[303] = "nil",
-	[304] = "not",
-	[305] = "or",
-	[306] = "repeat",
-	[307] = "return",
-	[308] = "then",
-	[309] = "true",
-	[310] = "until",
-	[311] = "while",
+	[ReservedAnd] = "and",
+	[ReservedBreak] = "break",
+	[ReservedDo] = "do",
+	[ReservedElse] = "else",
+	[ReservedElseif] = "elseif",
+	[ReservedEnd] = "end",
+	[ReservedFalse] = "false",
+	[ReservedFor] = "for",
+	[ReservedFunction] = "function",
+	[ReservedIf] = "if",
+	[ReservedIn] = "in",
+	[ReservedLocal] = "local",
+	[ReservedNil] = "nil",
+	[ReservedNot] = "not",
+	[ReservedOr] = "or",
+	[ReservedRepeat] = "repeat",
+	[ReservedReturn] = "return",
+	[ReservedThen] = "then",
+	[ReservedTrue] = "true",
+	[ReservedUntil] = "until",
+	[ReservedWhile] = "while",
 }
 
 const IdentifierCharacters = buffer.create(256)
+
 buffer.writeu8(IdentifierCharacters, 95, 1)
+
 for Byte = 65, 90 do
 	buffer.writeu8(IdentifierCharacters, Byte, 1)
 end
+
 for Byte = 97, 122 do
 	buffer.writeu8(IdentifierCharacters, Byte, 1)
 end
+
 for Byte = 48, 57 do
 	buffer.writeu8(IdentifierCharacters, Byte, 2)
 end
 
 const SimpleTokens = buffer.create(512)
-buffer.writeu16(SimpleTokens, 40 * 2, 40) -- (
-buffer.writeu16(SimpleTokens, 41 * 2, 41) -- )
-buffer.writeu16(SimpleTokens, 93 * 2, 93) -- ]
-buffer.writeu16(SimpleTokens, 59 * 2, 59) -- ;
-buffer.writeu16(SimpleTokens, 44 * 2, 44) -- ,
-buffer.writeu16(SimpleTokens, 35 * 2, 35) -- #
-buffer.writeu16(SimpleTokens, 63 * 2, 63) -- ?
-buffer.writeu16(SimpleTokens, 38 * 2, 38) -- &
-buffer.writeu16(SimpleTokens, 124 * 2, 124) -- |
-buffer.writeu16(SimpleTokens, 61 * 2, 257) -- ==
-buffer.writeu16(SimpleTokens, 60 * 2, 258) -- <=
-buffer.writeu16(SimpleTokens, 62 * 2, 259) -- >=
-buffer.writeu16(SimpleTokens, 126 * 2, 260) -- ~=
-buffer.writeu16(SimpleTokens, 43 * 2, 270) -- +=
-buffer.writeu16(SimpleTokens, 42 * 2, 272) -- *=
-buffer.writeu16(SimpleTokens, 37 * 2, 275) -- %=
-buffer.writeu16(SimpleTokens, 94 * 2, 276) -- ^=
 
--- // Lookup for operators
+buffer.writeu16(SimpleTokens, OpenParen * 2, OpenParen)
+buffer.writeu16(SimpleTokens, CloseParen * 2, CloseParen)
+buffer.writeu16(SimpleTokens, CloseBracket * 2, CloseBracket)
+buffer.writeu16(SimpleTokens, Semicolon * 2, Semicolon)
+buffer.writeu16(SimpleTokens, Comma * 2, Comma)
+buffer.writeu16(SimpleTokens, Hash * 2, Hash)
+buffer.writeu16(SimpleTokens, Question * 2, Question)
+buffer.writeu16(SimpleTokens, Ampersand * 2, Ampersand)
+buffer.writeu16(SimpleTokens, Pipe * 2, Pipe)
+buffer.writeu16(SimpleTokens, Assign * 2, Equal)
+buffer.writeu16(SimpleTokens, Less * 2, LessEqual)
+buffer.writeu16(SimpleTokens, Greater * 2, GreaterEqual)
+buffer.writeu16(SimpleTokens, Tilde * 2, NotEqual)
+buffer.writeu16(SimpleTokens, Plus * 2, AddAssign)
+buffer.writeu16(SimpleTokens, Star * 2, MulAssign)
+buffer.writeu16(SimpleTokens, Percent * 2, ModAssign)
+buffer.writeu16(SimpleTokens, Caret * 2, PowAssign)
 
 const BinaryOp = {
 	Add = 0,
@@ -128,6 +202,7 @@ const BinaryOp = {
 	Or = 15,
 }
 
+-- from Parser.cpp:binaryPriority
 const BinaryPriority = {
 	[BinaryOp.Add] = { 6, 6 },
 	[BinaryOp.Sub] = { 6, 6 },
@@ -147,65 +222,70 @@ const BinaryPriority = {
 	[BinaryOp.Or] = { 1, 1 },
 }
 
+-- from Parser.cpp:parseCompoundOp
 const CompoundLookup = {
-	[274] = BinaryOp.FloorDiv, -- FloorDivAssign
-	[277] = BinaryOp.Concat, -- ConcatAssign
-	[275] = BinaryOp.Mod, -- ModAssign
-	[276] = BinaryOp.Pow, -- PowAssign
-	[270] = BinaryOp.Add, -- AddAssign
-	[271] = BinaryOp.Sub, -- SubAssign
-	[272] = BinaryOp.Mul, -- MulAssign
-	[273] = BinaryOp.Div, -- DivAssign
+	[FloorDivAssign] = BinaryOp.FloorDiv,
+	[ConcatAssign] = BinaryOp.Concat,
+	[ModAssign] = BinaryOp.Mod,
+	[PowAssign] = BinaryOp.Pow,
+	[AddAssign] = BinaryOp.Add,
+	[SubAssign] = BinaryOp.Sub,
+	[MulAssign] = BinaryOp.Mul,
+	[DivAssign] = BinaryOp.Div,
 }
 
+-- from Parser.cpp:parseBinaryOp
 const BinaryOpLookup = {
-	[43] = BinaryOp.Add,
-	[45] = BinaryOp.Sub,
-	[42] = BinaryOp.Mul,
-	[47] = BinaryOp.Div,
+	[Plus] = BinaryOp.Add,
+	[Minus] = BinaryOp.Sub,
+	[Star] = BinaryOp.Mul,
+	[Slash] = BinaryOp.Div,
 
-	[265] = BinaryOp.FloorDiv, -- FloorDiv
+	[FloorDiv] = BinaryOp.FloorDiv,
 
-	[37] = BinaryOp.Mod,
-	[94] = BinaryOp.Pow,
+	[Percent] = BinaryOp.Mod,
+	[Caret] = BinaryOp.Pow,
 
-	[261] = BinaryOp.Concat, -- Dot2
-	[260] = BinaryOp.CompareNe, -- NotEqual
-	[257] = BinaryOp.CompareEq, -- Equal
+	[Dot2] = BinaryOp.Concat,
+	[NotEqual] = BinaryOp.CompareNe,
+	[Equal] = BinaryOp.CompareEq,
 
-	[60] = BinaryOp.CompareLt,
+	[Less] = BinaryOp.CompareLt,
 
-	[258] = BinaryOp.CompareLe, -- LessEqual
+	[LessEqual] = BinaryOp.CompareLe,
 
-	[62] = BinaryOp.CompareGt,
+	[Greater] = BinaryOp.CompareGt,
 
-	[259] = BinaryOp.CompareGe, -- GreaterEqual
-	[291] = BinaryOp.And, -- ReservedAnd
-	[305] = BinaryOp.Or, -- ReservedOr
+	[GreaterEqual] = BinaryOp.CompareGe,
+	[ReservedAnd] = BinaryOp.And,
+	[ReservedOr] = BinaryOp.Or,
 }
 
+-- from Parser.cpp:parseUnaryOp
 const UnaryOpLookup = {
-	[304] = 0, -- ReservedNot
-	[45] = 1, -- Minus
-	[35] = 2, -- Len
+	[ReservedNot] = 0,
+	[Minus] = 1,
+	[Hash] = 2,
 }
 
+-- from Parser.cpp:blockFollow
 const BlockFollow = {
-	[295] = true, -- ReservedElseif
-	[310] = true, -- ReservedUntil
-	[294] = true, -- ReservedElse
-	[296] = true, -- ReservedEnd
-	[0] = true, -- Eof
+	[ReservedElseif] = true,
+	[ReservedUntil] = true,
+	[ReservedElse] = true,
+	[ReservedEnd] = true,
+	[Eof] = true,
 }
 
+-- from Ast.cpp:isConstantLiteral
 const ConstantLiteral = {
 	ExprConstantNil = true,
 	ExprConstantBool = true,
 	ExprConstantNumber = true,
-	ExprConstantInteger = true,
 	ExprConstantString = true,
 }
 
+-- from Parser.cpp:isExprLValue
 const ExprLValues = {
 	ExprLocal = true,
 	ExprGlobal = true,
@@ -241,7 +321,8 @@ const DisallowedClassMetamethods = {
 	__type = true,
 }
 
--- // Lookups for Lexer
+-- from Parser.cpp:kMaxClassPrivateProperties
+const kMaxClassPrivateProperties = 255
 
 const HexDigits: { [number]: boolean } = {}
 const HexVal: { [number]: number } = {}
@@ -249,12 +330,12 @@ const Digits: { [number]: boolean } = {}
 const Alpha: { [number]: boolean } = {}
 
 const Spaces = {
-	[09] = true, -- \t
-	[10] = true, -- \n
-	[11] = true, -- \v
-	[12] = true, -- \f
-	[13] = true, -- \r
-	[32] = true, -- space
+	[09] = true,
+	[10] = true,
+	[11] = true,
+	[12] = true,
+	[13] = true,
+	[32] = true,
 }
 
 const Escapes = {
@@ -267,31 +348,55 @@ const Escapes = {
 	[118] = 11,
 }
 
-for i = 48, 57 do -- '0' - '9'
-	HexDigits[i] = true
-	Digits[i] = true
+for Code = 48, 57 do
+	HexDigits[Code] = true
+	Digits[Code] = true
+	HexVal[Code] = Code - 48
 end
 
-for i = 65, 90 do
-	if i <= 70 then
-		HexDigits[i] = true
-	end -- 'a' - 'f'
-	Alpha[i] = true
+for Code = 65, 90 do
+	if Code <= 70 then
+		HexDigits[Code] = true
+		HexVal[Code] = Code - 55
+	end
+
+	Alpha[Code] = true
 end
 
-for i = 97, 122 do
-	if i <= 102 then
-		HexDigits[i] = true
-	end -- 'A' - 'F'
-	Alpha[i] = true
+for Code = 97, 122 do
+	if Code <= 102 then
+		HexDigits[Code] = true
+		HexVal[Code] = Code - 87
+	end
+
+	Alpha[Code] = true
 end
 
-for i = 48, 57 do HexVal[i] = i - 48 end -- '0'-'9'
-for i = 65, 70 do HexVal[i] = i - 55 end -- 'A'-'F'
-for i = 97, 102 do HexVal[i] = i - 87 end -- 'a'-'f'
+type TableIndexerResult = {
+	node: Syntax.AstTableIndexer,
+	indexerOpenPosition: Syntax.Position,
+	indexerClosePosition: Syntax.Position,
+	colonPosition: Syntax.Position?,
+}
 
--- // Lexer helper
+type ParserMethods = {
+	parse: (string, Syntax.Options?) -> (boolean, Syntax.Result),
+	BraceType: typeof(BraceType),
+	QuoteStyle: typeof(QuoteStyle),
+	UnaryOp: typeof(UnaryOp),
+	BinaryOp: typeof(BinaryOp),
+	CstQuotes: typeof(CstQuotes),
+	parseStat: () -> Syntax.AstStat,
+	parseIf: () -> Syntax.AstStatIf,
+	parseIfElseExpr: () -> Syntax.AstExprIfElse,
+	parseReturnType: () -> Syntax.AstTypePack,
+	parseSimpleType: (boolean, boolean) -> (Syntax.AstType?, Syntax.AstTypePack?),
+	parseExpr: (number?) -> Syntax.AstExpr,
+}
 
+type NumberParseResult = "Ok" | "Imprecise" | "HexOverflow" | "BinOverflow" | "Malformed"
+
+-- from Lexer.cpp:fixupQuotedString
 const function fixupQuotedString(data: string): (boolean, string?)
 	if #data == 0 or not string.find(data, "\\") then
 		return true, data
@@ -306,61 +411,69 @@ const function fixupQuotedString(data: string): (boolean, string?)
 	while i < size do
 		const ch = buffer.readu8(src, i)
 
-		if ch ~= 92 then -- not '\'
+		if ch ~= 92 then
 			buffer.writeu8(buf, write, ch)
 			write += 1
 			i += 1
+
 			continue
 		end
 
 		if i + 1 == size then
-			return false, nil -- Trailing backslash
+			return false, nil
 		end
 
 		const escape = buffer.readu8(src, i + 1)
-		i += 2 -- skip \ and the escape char
 
-		if escape == 10 then -- \n
+		i += 2
+
+		if escape == 10 then
 			buffer.writeu8(buf, write, 10)
 			write += 1
-		elseif escape == 13 then -- \r
+		elseif escape == 13 then
 			buffer.writeu8(buf, write, 10)
 			write += 1
+
 			if i < size and buffer.readu8(src, i) == 10 then
 				i += 1
 			end
 		elseif escape == 0 then
 			return false, nil
-		elseif escape == 120 then -- 'x'
+		elseif escape == 120 then
 			if i + 2 > size then
 				return false, nil
 			end
 
 			local code = 0
+
 			for j = 0, 1 do
 				const c = buffer.readu8(src, i + j)
+
 				if not HexDigits[c] then
 					return false, nil
 				end
 
 				const hexVal = if Digits[c] then c - 48 else bit32.bor(c, 32) - 97 + 10
+
 				code = 16 * code + hexVal
 			end
 
 			buffer.writeu8(buf, write, code)
 			write += 1
 			i += 2
-		elseif escape == 122 then -- 'z'
+		elseif escape == 122 then
 			while i < size and Spaces[buffer.readu8(src, i)] do
 				i += 1
 			end
-		elseif escape == 117 then -- 'u'
+		elseif escape == 117 then
 			if i + 3 > size then
 				return false, nil
 			end
+
 			if buffer.readu8(src, i) ~= 123 then
 				return false, nil
-			end -- '{'
+			end
+
 			i += 1
 
 			if buffer.readu8(src, i) == 125 then
@@ -374,10 +487,12 @@ const function fixupQuotedString(data: string): (boolean, string?)
 				if i == size then
 					return false, nil
 				end
+
 				const c = buffer.readu8(src, i)
 
 				if c == 125 then
 					ended = true
+
 					break
 				end
 
@@ -386,6 +501,7 @@ const function fixupQuotedString(data: string): (boolean, string?)
 				end
 
 				const hexVal = if Digits[c] then c - 48 else bit32.bor(c, 32) - 97 + 10
+
 				code = 16 * code + hexVal
 				i += 1
 			end
@@ -395,7 +511,8 @@ const function fixupQuotedString(data: string): (boolean, string?)
 					return false, nil
 				end
 			end
-			i += 1 -- skip '}'
+
+			i += 1
 
 			if code < 0x80 then
 				buffer.writeu8(buf, write, code)
@@ -426,10 +543,13 @@ const function fixupQuotedString(data: string): (boolean, string?)
 					if i == size then
 						break
 					end
+
 					const c = buffer.readu8(src, i)
+
 					if not Digits[c] then
 						break
 					end
+
 					code = 10 * code + (c - 48)
 					i += 1
 				end
@@ -450,6 +570,7 @@ const function fixupQuotedString(data: string): (boolean, string?)
 	return true, buffer.readstring(buf, 0, write)
 end
 
+-- from Lexer.cpp:fixupMultilineString
 const function fixupMultilineString(data: string): string
 	if #data == 0 then
 		return data
@@ -461,107 +582,110 @@ const function fixupMultilineString(data: string): string
 	return data
 end
 
-const function ToString(t: number, data: string?, codepoint: number?): string
-	if t == 0 then
+-- from Lexer.cpp:Lexeme::toString
+const function lexemeToString(t: number, data: string?, codepoint: number?): string
+	if t == Eof then
 		return "<eof>"
-	elseif t == 257 then
+	elseif t == Equal then
 		return "'=='"
-	elseif t == 258 then
+	elseif t == LessEqual then
 		return "'<='"
-	elseif t == 259 then
+	elseif t == GreaterEqual then
 		return "'>='"
-	elseif t == 260 then
+	elseif t == NotEqual then
 		return "'~='"
-	elseif t == 261 then
+	elseif t == Dot2 then
 		return "'..'"
-	elseif t == 262 then
+	elseif t == Dot3 then
 		return "'...'"
-	elseif t == 263 then
+	elseif t == SkinnyArrow then
 		return "'->'"
-	elseif t == 264 then
+	elseif t == DoubleColon then
 		return "'::'"
-	elseif t == 265 then
+	elseif t == FloorDiv then
 		return "'//'"
-	elseif t == 270 then
+	elseif t == AddAssign then
 		return "'+='"
-	elseif t == 271 then
+	elseif t == SubAssign then
 		return "'-='"
-	elseif t == 272 then
+	elseif t == MulAssign then
 		return "'*='"
-	elseif t == 273 then
+	elseif t == DivAssign then
 		return "'/='"
-	elseif t == 274 then
+	elseif t == FloorDivAssign then
 		return "'//='"
-	elseif t == 275 then
+	elseif t == ModAssign then
 		return "'%='"
-	elseif t == 276 then
+	elseif t == PowAssign then
 		return "'^='"
-	elseif t == 277 then
+	elseif t == ConcatAssign then
 		return "'..='"
-	elseif t == 278 or t == 279 then
+	elseif t == RawString or t == QuotedString then
 		if data then
 			return `"{data}"`
 		else
 			return "string"
 		end
-	elseif t == 266 then
+	elseif t == InterpStringBegin then
 		if data then
 			return `\`{data}\{`
 		else
 			return "the beginning of an interpolated string"
 		end
-	elseif t == 267 then
+	elseif t == InterpStringMid then
 		if data then
 			return `\}{data}\{`
 		else
 			return "the middle of an interpolated string"
 		end
-	elseif t == 268 then
+	elseif t == InterpStringEnd then
 		if data then
 			return `\}{data}\``
 		else
 			return "the end of an interpolated string"
 		end
-	elseif t == 269 then
+	elseif t == InterpStringSimple then
 		if data then
 			return `\`{data}\``
 		else
 			return "interpolated string"
 		end
-	elseif t == 280 then
+	elseif t == Number then
 		if data then
 			return `'{data}'`
 		else
 			return "number"
 		end
-	elseif t == 281 then
+	elseif t == Name then
 		if data then
 			return `'{data}'`
 		else
 			return "identifier"
 		end
-	elseif t == 282 then
+	elseif t == Comment then
 		return "comment"
-	elseif t == 284 then
+	elseif t == Attribute then
 		if data then
 			return `'{data}'`
 		else
 			return "attribute"
 		end
-	elseif t == 285 then
+	elseif t == AttributeOpen then
 		return "'@['"
-	elseif t == 286 then
+	elseif t == BrokenString then
 		return "malformed string"
-	elseif t == 287 then
+	elseif t == BrokenComment then
 		return "unfinished comment"
-	elseif t == 289 then
+	elseif t == BrokenInterpDoubleBrace then
 		return "'{{', which is invalid (did you mean '\\{'?)"
-	elseif t == 288 then
+	elseif t == BrokenUnicode then
 		if codepoint then
 			const confusable = Confusables[codepoint]
+
 			if confusable then
 				return `Unicode character {string.format("U+%x", codepoint)} (did you mean '{confusable}'?)`
 			end
+
 			return string.format("Unicode character U+%x", codepoint)
 		else
 			return "invalid UTF-8 sequence"
@@ -577,8 +701,7 @@ const function ToString(t: number, data: string?, codepoint: number?): string
 	end
 end
 
--- // Parser Helpers
-
+-- from Ast.cpp:isLiteralTable
 const function isLiteralTable(expr: Syntax.AstExpr): boolean
 	if expr.kind ~= "ExprTable" then
 		return false
@@ -597,33 +720,58 @@ const function isLiteralTable(expr: Syntax.AstExpr): boolean
 	return true
 end
 
--- // Attributes
+-- from Parser.cpp:isPrivateFieldName
+const function isPrivateFieldName(name: string): boolean
+	return string.byte(name, 1) == 95 and string.byte(name, 2) ~= 95
+end
 
+-- from Parser.cpp:getClassFieldNameError
+const function getClassFieldNameError(name: string, access: Syntax.AstClassAccess): string?
+	if access == "Private" then
+		if string.sub(name, 1, 2) == "__" then
+			return "Private class properties cannot start with '__'"
+		elseif string.byte(name, 1) ~= 95 then
+			return "Private class properties must begin with '_'"
+		end
+	elseif isPrivateFieldName(name) then
+		return "Public class properties cannot begin with '_'"
+	end
+
+	return nil
+end
+
+-- from Parser.cpp:deprecatedArgsValidator
 const function deprecatedArgsValidator(attrLoc: Syntax.Location, args: { Syntax.AstExpr }): { Syntax.ParseError }
 	const errors: { Syntax.ParseError } = {}
+
 	if #args == 0 then
 		return errors
 	end
+
 	if #args > 1 then
 		table.insert(errors, {
 			location = attrLoc,
 			message = "@deprecated can be parametrized only by 1 argument",
 		})
+
 		return errors
 	end
 
 	const arg = args[1]
+
 	if arg.kind ~= "ExprTable" then
 		table.insert(errors, {
 			location = arg.location,
 			message = "Unknown argument type for @deprecated",
 		})
+
 		return errors
 	end
 
 	for _, item in arg.items do
 		if item.key and item.kind == "Record" and item.key.kind == "ExprConstantString" then
 			const keyString = item.key.value
+
 			if keyString ~= "use" and keyString ~= "reason" then
 				table.insert(errors, {
 					location = item.key.location,
@@ -642,9 +790,11 @@ const function deprecatedArgsValidator(attrLoc: Syntax.Location, args: { Syntax.
 			})
 		end
 	end
+
 	return errors
 end
 
+-- from Parser.cpp:kAttributeEntries
 const kAttributeEntries = {
 	checked = {type = "Checked"},
 	native = {type = "Native"},
@@ -655,136 +805,113 @@ const kAttributeEntries = {
 	},
 }
 
+-- from Parser.cpp:kDebugAttributeEntries
 const kDebugAttributeEntries = {
-	debugnoinline = {type = "DebugNoinline"},
+	noinline = { type = "NoInline" },
 }
 
--- // Main
+local Options = {} :: Syntax.Options
 
-local options = {} :: Syntax.Options
+local CaptureComments = Options.captureComments
+local StoreCstData = Options.storeCstData
 
--- // Settings init
+local SourceBuffer = buffer.create(0)
+local SourceSize = 0
 
-local captureComments = options.captureComments
-local storeCstData = options.storeCstData
+local SourceOffset = 0
+local LineNumber = 0
+local LineOffset = 0
 
--- // Lexer State & Buffer
+local BraceStack: { number } = {}
+local BraceStackSize = 0
 
-local buff_data = buffer.create(0)
-local size = 0
+local TokenType = Eof
 
--- Current State
-local offset = 0
-local line = 0
-local lineOffset = 0
+local TokenStartLine = 0
+local TokenStartColumn = 0
+local TokenEndLine = 0
+local TokenEndColumn = 0
 
-local braceStack: { number } = {}
-local braceStackSize = 0
+local PreviousStartLine = 0
+local PreviousStartColumn = 0
+local PreviousEndLine = 0
+local PreviousEndColumn = 0
 
--- // Current Token State
+local TokenString: string? = nil
+local TokenAux: number? = nil
+local TokenCodepoint: number? = nil
 
-local token_type = 0 -- Eof
+local RecursionCounter = 0
 
--- Locations
-local token_start_line = 0
-local token_start_col = 0
-local token_end_line = 0
-local token_end_col = 0
+local CommentLocations: { Syntax.Comment } = {}
+const PendingComments: { Syntax.Comment } = {}
+local HotComments = {} :: { Syntax.HotComment }
+local ParseErrors: { Syntax.ParseError } = {}
+local DeclaredExportBindings: { [string]: Syntax.Location } = {}
+local HasModuleReturn = false
+local UserDefinedClasses = false
+local InClassMethodBody = false
 
--- Previous Token Location (for errors/end mismatch)
-local prev_start_line = 0
-local prev_start_col = 0
-local prev_end_line = 0
-local prev_end_col = 0
+local NextType = Eof
+local NextStartLine = 0
+local NextEndLine = 0
 
--- Payload
-local token_string: string? = nil
-local token_aux: number? = nil
-local token_codepoint: number? = nil
+local NextStartColumn = 0
+local NextEndColumn = 0
 
--- // Parser init
+local NextCodepoint: number? = nil
+local NextString: string? = nil
+local NextAux: number? = nil
 
-local recursionCounter = 0
+local SuspectType = Eof
 
-local commentLocations: { Syntax.Comment } = {}
-local hotcomments = {} :: { Syntax.HotComment }
-local parseErrors: { Syntax.ParseError } = {}
-local declaredExportBindings: { [string]: Syntax.Location } = {}
-local hasModuleReturn = false
-local classesWithinModule: { [string]: Syntax.AstStatClass } = {}
+local SuspectLine = 0
 
-type TableIndexerResult = {
-	node: Syntax.AstTableIndexer,
-	indexerOpenPosition: Syntax.Position,
-	indexerClosePosition: Syntax.Position,
-	colonPosition: Syntax.Position?,
-}
+local MatchRecoveryStopOnToken = table.create(312, 0)
 
+MatchRecoveryStopOnToken[Eof] = 1
 
--- // Suspect State
+local FunctionStack = { { Vararg = true, LoopDepth = 0 } :: Syntax.FunctionState }
 
-local next_type = 0 -- Eof
-local next_start_line = 0
-local next_end_line = 0
+local LocalStack: { Syntax.AstLocal? } = {}
+local LocalMap: { [string]: Syntax.AstLocal? } = {}
 
-local next_start_col = 0
-local next_end_col = 0
+-- from Lexer.cpp:Lexer::readNext
+const function readNext(skip_comments: boolean)
+	local ptr = SourceOffset
+	local cur_line = LineNumber
+	local cur_line_offset = LineOffset
 
-local next_codepoint: number? = nil
-local next_string: string? = nil
-local next_aux: number? = nil
-
-local suspect_type = 0 -- Eof sentinel
-
-local suspect_line = 0
-
-local matchRecovery = table.create(312, 0)
-matchRecovery[0] = 1 -- Eof
-
--- // Stacks
-
-local functionStack: { Syntax.FunctionState } = {{ vararg = true, loopDepth = 0 }}
-
-local localStack: { Syntax.AstLocal? } = {}
-local localMap: { [string]: Syntax.AstLocal? } = {}
-
--- // Lexer // --
-
-const function lex(skip_comments: boolean)
-	local ptr = offset
-	local cur_line = line
-	local cur_line_offset = lineOffset
-
-	const buff = buff_data
-	const sourceSize = size
+	const buff = SourceBuffer
+	const sourceSize = SourceSize
 	const IdentifierCharactersLookup = IdentifierCharacters
 	const SimpleTokensLookup = SimpleTokens
 
 	while true do
 		if ptr >= sourceSize then
-			-- EOF Logic
-			offset = ptr
-			line = cur_line
-			lineOffset = cur_line_offset
+			SourceOffset = ptr
+			LineNumber = cur_line
+			LineOffset = cur_line_offset
 
-			next_type = 0 -- Eof
-			next_end_line = cur_line
-			next_end_col = ptr - cur_line_offset
+			NextType = Eof
+			NextEndLine = cur_line
+			NextEndColumn = ptr - cur_line_offset
 
-			next_start_line = cur_line
-			next_start_col = ptr - cur_line_offset
+			NextStartLine = cur_line
+			NextStartColumn = ptr - cur_line_offset
+
 			return
 		end
 
 		const c = buffer.readu8(buff, ptr)
 
-		if c == 32 or c == 9 then -- space or tab
+		if c == 32 or c == 9 then
 			ptr += 1
-		elseif c == 10 then -- \n
+		elseif c == 10 then
 			cur_line += 1
 			ptr += 1
 			cur_line_offset = ptr
-		elseif c == 13 then -- \r
+		elseif c == 13 then
 			if ptr + 1 < sourceSize and buffer.readu8(buff, ptr + 1) == 10 then
 				ptr += 2
 				cur_line += 1
@@ -792,28 +919,29 @@ const function lex(skip_comments: boolean)
 			else
 				ptr += 1
 			end
-		elseif c == 11 or c == 12 then -- \v, \f
+		elseif c == 11 or c == 12 then
 			ptr += 1
 		else
-			break -- not whitespace
+			break
 		end
 	end
 
-	next_start_line = cur_line
-	next_start_col = ptr - cur_line_offset
-	next_string = nil
-	next_aux = nil
-	next_codepoint = nil
+	NextStartLine = cur_line
+	NextStartColumn = ptr - cur_line_offset
+	NextString = nil
+	NextAux = nil
+	NextCodepoint = nil
 
 	const ch = buffer.readu8(buff, ptr)
 	const characterType = buffer.readu8(IdentifierCharactersLookup, ch)
 	const start_ptr = ptr
-	ptr += 1 -- Consume current char
 
-	-- Identifiers / Keywords
+	ptr += 1
+
 	if characterType == 1 then
 		while ptr < sourceSize do
 			const c = buffer.readu8(buff, ptr)
+
 			if buffer.readu8(IdentifierCharactersLookup, c) ~= 0 then
 				ptr += 1
 			else
@@ -822,79 +950,84 @@ const function lex(skip_comments: boolean)
 		end
 
 		const identifierLength = ptr - start_ptr
-		local identifierType = 281
+		local identifierType = Name
 
 		if identifierLength == 2 then
 			const bytes = buffer.readu16(buff, start_ptr)
-			if bytes == 0x6f64 then -- do
-				identifierType = 293
-			elseif bytes == 0x6669 then -- if
-				identifierType = 300
-			elseif bytes == 0x6e69 then -- in
-				identifierType = 301
-			elseif bytes == 0x726f then -- or
-				identifierType = 305
+
+			if bytes == 0x6f64 then
+				identifierType = ReservedDo
+			elseif bytes == 0x6669 then
+				identifierType = ReservedIf
+			elseif bytes == 0x6e69 then
+				identifierType = ReservedIn
+			elseif bytes == 0x726f then
+				identifierType = ReservedOr
 			end
 		elseif identifierLength == 3 then
 			const firstBytes = buffer.readu16(buff, start_ptr)
 			const thirdByte = buffer.readu8(buff, start_ptr + 2)
-			if firstBytes == 0x6e61 and thirdByte == 100 then -- and
-				identifierType = 291
-			elseif firstBytes == 0x6e65 and thirdByte == 100 then -- end
-				identifierType = 296
-			elseif firstBytes == 0x6f66 and thirdByte == 114 then -- for
-				identifierType = 298
-			elseif firstBytes == 0x696e and thirdByte == 108 then -- nil
-				identifierType = 303
-			elseif firstBytes == 0x6f6e and thirdByte == 116 then -- not
-				identifierType = 304
+
+			if firstBytes == 0x6e61 and thirdByte == 100 then
+				identifierType = ReservedAnd
+			elseif firstBytes == 0x6e65 and thirdByte == 100 then
+				identifierType = ReservedEnd
+			elseif firstBytes == 0x6f66 and thirdByte == 114 then
+				identifierType = ReservedFor
+			elseif firstBytes == 0x696e and thirdByte == 108 then
+				identifierType = ReservedNil
+			elseif firstBytes == 0x6f6e and thirdByte == 116 then
+				identifierType = ReservedNot
 			end
 		elseif identifierLength == 4 then
 			const bytes = buffer.readu32(buff, start_ptr)
-			if bytes == 0x65736c65 then -- else
-				identifierType = 294
-			elseif bytes == 0x6e656874 then -- then
-				identifierType = 308
-			elseif bytes == 0x65757274 then -- true
-				identifierType = 309
+
+			if bytes == 0x65736c65 then
+				identifierType = ReservedElse
+			elseif bytes == 0x6e656874 then
+				identifierType = ReservedThen
+			elseif bytes == 0x65757274 then
+				identifierType = ReservedTrue
 			end
 		elseif identifierLength == 5 then
 			const firstBytes = buffer.readu32(buff, start_ptr)
 			const fifthByte = buffer.readu8(buff, start_ptr + 4)
-			if firstBytes == 0x61657262 and fifthByte == 107 then -- break
-				identifierType = 292
-			elseif firstBytes == 0x736c6166 and fifthByte == 101 then -- false
-				identifierType = 297
-			elseif firstBytes == 0x61636f6c and fifthByte == 108 then -- local
-				identifierType = 302
-			elseif firstBytes == 0x69746e75 and fifthByte == 108 then -- until
-				identifierType = 310
-			elseif firstBytes == 0x6c696877 and fifthByte == 101 then -- while
-				identifierType = 311
+
+			if firstBytes == 0x61657262 and fifthByte == 107 then
+				identifierType = ReservedBreak
+			elseif firstBytes == 0x736c6166 and fifthByte == 101 then
+				identifierType = ReservedFalse
+			elseif firstBytes == 0x61636f6c and fifthByte == 108 then
+				identifierType = ReservedLocal
+			elseif firstBytes == 0x69746e75 and fifthByte == 108 then
+				identifierType = ReservedUntil
+			elseif firstBytes == 0x6c696877 and fifthByte == 101 then
+				identifierType = ReservedWhile
 			end
 		elseif identifierLength == 6 then
 			const firstBytes = buffer.readu32(buff, start_ptr)
 			const lastBytes = buffer.readu16(buff, start_ptr + 4)
-			if firstBytes == 0x65736c65 and lastBytes == 0x6669 then -- elseif
-				identifierType = 295
-			elseif firstBytes == 0x65706572 and lastBytes == 0x7461 then -- repeat
-				identifierType = 306
-			elseif firstBytes == 0x75746572 and lastBytes == 0x6e72 then -- return
-				identifierType = 307
+
+			if firstBytes == 0x65736c65 and lastBytes == 0x6669 then
+				identifierType = ReservedElseif
+			elseif firstBytes == 0x65706572 and lastBytes == 0x7461 then
+				identifierType = ReservedRepeat
+			elseif firstBytes == 0x75746572 and lastBytes == 0x6e72 then
+				identifierType = ReservedReturn
 			end
 		elseif
 			identifierLength == 8
 			and buffer.readu32(buff, start_ptr) == 0x636e7566
 			and buffer.readu32(buff, start_ptr + 4) == 0x6e6f6974
-		then -- function
-			identifierType = 299
+		then
+			identifierType = ReservedFunction
 		end
 
-		next_type = identifierType
-		if identifierType == 281 then
-			next_string = buffer.readstring(buff, start_ptr, ptr - start_ptr)
+		NextType = identifierType
+
+		if identifierType == Name then
+			NextString = buffer.readstring(buff, start_ptr, ptr - start_ptr)
 		end
-		-- Numbers (0-9)
 	elseif characterType == 2 then
 		while ptr < sourceSize do
 			const numberChar = buffer.readu8(buff, ptr)
@@ -902,12 +1035,13 @@ const function lex(skip_comments: boolean)
 
 			if numberCharacterType == 2 or numberChar == 46 or numberChar == 95 then
 				ptr += 1
-			elseif numberChar == 101 or numberChar == 69 then -- e / E
+			elseif numberChar == 101 or numberChar == 69 then
 				ptr += 1
 
 				if ptr < sourceSize then
 					const exp_ch = buffer.readu8(buff, ptr)
-					if exp_ch == 43 or exp_ch == 45 then -- + / -
+
+					if exp_ch == 43 or exp_ch == 45 then
 						ptr += 1
 					end
 				end
@@ -925,36 +1059,41 @@ const function lex(skip_comments: boolean)
 				break
 			end
 		end
-		
-		next_type = 280 -- Number
-		next_string = buffer.readstring(buff, start_ptr, ptr - start_ptr)
 
-		-- Strings (" or ')
-	elseif ch == 34 or ch == 39 then -- " or '
+		NextType = Number
+		NextString = buffer.readstring(buff, start_ptr, ptr - start_ptr)
+	elseif ch == 34 or ch == 39 then
 		const delim = ch
 		const content_start = ptr
 
 		while ptr < sourceSize do
 			const c = buffer.readu8(buff, ptr)
+
 			if c == delim then
 				break
-			elseif c == 92 then -- \
+			elseif c == 92 then
 				ptr += 1
+
 				if ptr < sourceSize then
 					const esc = buffer.readu8(buff, ptr)
-					if esc == 10 then -- \n
+
+					if esc == 0 then
+						continue
+					elseif esc == 10 then
 						cur_line += 1
 						cur_line_offset = ptr + 1
-					elseif esc == 13 then -- \r
+					elseif esc == 13 then
 						if ptr + 1 < sourceSize and buffer.readu8(buff, ptr + 1) == 10 then
 							cur_line += 1
 							ptr += 1
 							cur_line_offset = ptr + 1
 						end
-					elseif esc == 122 then -- z
+					elseif esc == 122 then
 						ptr += 1
+
 						while ptr < sourceSize do
 							const wc = buffer.readu8(buff, ptr)
+
 							if wc == 32 or wc == 9 or wc == 10 or wc == 13 or wc == 11 or wc == 12 then
 								if wc == 10 then
 									cur_line += 1
@@ -966,157 +1105,176 @@ const function lex(skip_comments: boolean)
 										cur_line_offset = ptr + 1
 									end
 								end
+
 								ptr += 1
 							else
 								ptr -= 1
+
 								break
 							end
 						end
 					end
 				end
-			elseif c == 10 or c == 13 then -- \n / \r
-				next_type = 286 -- BrokenString
+			elseif c == 0 or c == 10 or c == 13 then
+				NextType = BrokenString
+
 				break
 			end
+
 			ptr += 1
 		end
 
-		if next_type == 286 then -- BrokenString
-			-- handled
+		if NextType == BrokenString then
 		elseif ptr >= sourceSize then
-			next_type = 286 -- BrokenString
+			NextType = BrokenString
 		else
-			next_type = 279 -- QuotedString
-			next_string = buffer.readstring(buff, content_start, ptr - content_start)
-			next_aux = if delim == 39 then 0 else 1
-			ptr += 1 -- consume closing delim
+			NextType = QuotedString
+			NextString = buffer.readstring(buff, content_start, ptr - content_start)
+			NextAux = if delim == 39 then 0 else 1
+			ptr += 1
 		end
-
-		-- Operators & Punctuation
 	elseif buffer.readu16(SimpleTokensLookup, ch * 2) ~= 0 then
 		const directToken = buffer.readu16(SimpleTokensLookup, ch * 2)
+
 		if directToken > 255 and ptr < sourceSize and buffer.readu8(buff, ptr) == 61 then
 			ptr += 1
-			next_type = directToken
+			NextType = directToken
 		else
-			next_type = ch
+			NextType = ch
 		end
-	elseif ch == 45 then -- '-'
+	elseif ch == 45 then
 		const next_ch = if ptr < sourceSize then buffer.readu8(buff, ptr) else 0
-		if next_ch == 62 then -- ->
+
+		if next_ch == 62 then
 			ptr += 1
-			next_type = 263 -- SkinnyArrow
-		elseif next_ch == 61 then -- -=
+			NextType = SkinnyArrow
+		elseif next_ch == 61 then
 			ptr += 1
-			next_type = 271 -- SubAssign
-		elseif next_ch == 45 then -- -- Comment
+			NextType = SubAssign
+		elseif next_ch == 45 then
 			ptr += 1
+
 			const comment_start = ptr
 
-			-- Block Comment --[
 			local is_block = false
+
 			if ptr < sourceSize and buffer.readu8(buff, ptr) == 91 then
 				const sep_start = ptr
+
 				ptr += 1
+
 				local count = 0
+
 				while ptr < sourceSize and buffer.readu8(buff, ptr) == 61 do
 					ptr += 1
 					count += 1
 				end
 
 				if ptr < sourceSize and buffer.readu8(buff, ptr) == 91 then
-					-- Found long comment
 					is_block = true
 					ptr += 1
+
 					local found_end = false
 
 					while ptr < sourceSize do
 						const c = buffer.readu8(buff, ptr)
-						if c == 93 then -- ]
+
+						if c == 93 then
 							local c2_idx = ptr + 1
 							local close_count = 0
+
 							while c2_idx < sourceSize and buffer.readu8(buff, c2_idx) == 61 do
 								c2_idx += 1
 								close_count += 1
 							end
+
 							if close_count == count and c2_idx < sourceSize and buffer.readu8(buff, c2_idx) == 93 then
 								ptr = c2_idx + 1
 								found_end = true
+
 								break
 							end
-						elseif c == 10 then -- \n
+						elseif c == 10 then
 							cur_line += 1
 							cur_line_offset = ptr + 1
 						end
+
 						ptr += 1
 					end
 
 					if not found_end then
-						next_type = 287 -- BrokenComment
+						NextType = BrokenComment
 					else
-						next_type = 283 -- BlockComment
+						NextType = BlockComment
 					end
 				else
-					-- Not a block comment
-					ptr = sep_start -- Backtrack
+					ptr = sep_start
 				end
 			end
 
 			if not is_block then
-				-- Line Comment
 				while ptr < sourceSize do
 					const c = buffer.readu8(buff, ptr)
+
 					if c == 10 or c == 13 then
 						break
-					end -- \n or \r
+					end
+
 					ptr += 1
 				end
-				next_type = 282 -- Comment
+
+				NextType = Comment
 			end
 
 			if
 				not skip_comments
 				or (
-					next_type == 282
+					NextType == Comment
 					and comment_start < ptr
 					and buffer.readu8(buff, comment_start) == 33
 				)
 			then
-				next_string = buffer.readstring(buff, comment_start, ptr - comment_start)
+				NextString = buffer.readstring(buff, comment_start, ptr - comment_start)
 			end
 		else
-			next_type = 45 -- '-'
+			NextType = Minus
 		end
-	elseif ch == 46 then -- '.'
+	elseif ch == 46 then
 		const next_ch = if ptr < sourceSize then buffer.readu8(buff, ptr) else 0
-		if next_ch == 46 then -- ..
+
+		if next_ch == 46 then
 			ptr += 1
+
 			const third_ch = if ptr < sourceSize then buffer.readu8(buff, ptr) else 0
-			if third_ch == 46 then -- ...
+
+			if third_ch == 46 then
 				ptr += 1
-				next_type = 262 -- Dot3
-			elseif third_ch == 61 then -- ..=
+				NextType = Dot3
+			elseif third_ch == 61 then
 				ptr += 1
-				next_type = 277 -- ConcatAssign
+				NextType = ConcatAssign
 			else
-				next_type = 261 -- Dot2
+				NextType = Dot2
 			end
 		else
 			if buffer.readu8(IdentifierCharactersLookup, next_ch) == 2 then
-				ptr -= 1 -- Backtrack
+				ptr -= 1
+
 				const n_start = ptr
+
 				while ptr < sourceSize do
 					const numberChar = buffer.readu8(buff, ptr)
 					const numberCharacterType = buffer.readu8(IdentifierCharactersLookup, numberChar)
 
 					if numberCharacterType == 2 or numberChar == 46 or numberChar == 95 then
 						ptr += 1
-					elseif numberChar == 101 or numberChar == 69 then -- e / E
+					elseif numberChar == 101 or numberChar == 69 then
 						ptr += 1
 
 						if ptr < sourceSize then
 							const exp_ch = buffer.readu8(buff, ptr)
-							if exp_ch == 43 or exp_ch == 45 then -- + / -
+
+							if exp_ch == 43 or exp_ch == 45 then
 								ptr += 1
 							end
 						end
@@ -1134,57 +1292,60 @@ const function lex(skip_comments: boolean)
 						break
 					end
 				end
-				
-				next_type = 280 -- Number
-				next_string = buffer.readstring(buff, n_start, ptr - n_start)
+
+				NextType = Number
+				NextString = buffer.readstring(buff, n_start, ptr - n_start)
 			else
-				next_type = 46 -- '.'
+				NextType = Dot
 			end
 		end
-	elseif ch == 47 then -- '/'
+	elseif ch == 47 then
 		const next_ch = if ptr < sourceSize then buffer.readu8(buff, ptr) else 0
+
 		if next_ch == 61 then
 			ptr += 1
-			next_type = 273 -- DivAssign
+			NextType = DivAssign
 		elseif next_ch == 47 then
 			ptr += 1
+
 			if ptr < sourceSize and buffer.readu8(buff, ptr) == 61 then
 				ptr += 1
-				next_type = 274 -- FloorDivAssign
+				NextType = FloorDivAssign
 			else
-				next_type = 265 -- FloorDiv
+				NextType = FloorDiv
 			end
 		else
-			next_type = 47
+			NextType = Slash
 		end
-	elseif ch == 58 then -- ':'
+	elseif ch == 58 then
 		if ptr < sourceSize and buffer.readu8(buff, ptr) == 58 then
 			ptr += 1
-			next_type = 264 -- DoubleColon
+			NextType = DoubleColon
 		else
-			next_type = 58
+			NextType = Colon
 		end
-
-		-- Single Char / Interp
 	elseif
 		ch == 123
 		or ch == 125
 	then
 		if ch == 123 then
-			if braceStackSize > 0 then
-				braceStackSize += 1
-				braceStack[braceStackSize] = BraceType.Normal
+			if BraceStackSize > 0 then
+				BraceStackSize += 1
+				BraceStack[BraceStackSize] = BraceType.Normal
 			end
-			next_type = ch
+
+			NextType = ch
 		elseif ch == 125 then
-			if braceStackSize == 0 then
-				next_type = ch
+			if BraceStackSize == 0 then
+				NextType = ch
 			else
-				const top = braceStack[braceStackSize]
-				braceStack[braceStackSize] = nil
-				braceStackSize -= 1
+				const top = BraceStack[BraceStackSize]
+
+				BraceStack[BraceStackSize] = nil
+				BraceStackSize -= 1
+
 				if top ~= BraceType.InterpolatedString then
-					next_type = ch
+					NextType = ch
 				else
 					const sectionStart = ptr
 					local sectionDone = false
@@ -1192,18 +1353,19 @@ const function lex(skip_comments: boolean)
 					while ptr < sourceSize do
 						const c = buffer.readu8(buff, ptr)
 
-						if c == 96 then -- `
-							next_type = 268 -- InterpStringEnd
-							next_string = buffer.readstring(buff, sectionStart, ptr - sectionStart)
+						if c == 96 then
+							NextType = InterpStringEnd
+							NextString = buffer.readstring(buff, sectionStart, ptr - sectionStart)
 							ptr += 1
 							sectionDone = true
+
 							break
-						elseif c == 13 or c == 10 then -- \r / \n
-							next_type = 286 -- BrokenString
+						elseif c == 0 or c == 13 or c == 10 then
+							NextType = BrokenString
 							sectionDone = true
+
 							break
-						elseif c == 92 then -- \
-							-- Allow \u{...} without treating '{' as interpolation start.
+						elseif c == 92 then
 							if
 								ptr + 2 < sourceSize
 								and buffer.readu8(buff, ptr + 1) == 117
@@ -1211,21 +1373,27 @@ const function lex(skip_comments: boolean)
 							then
 								ptr += 3
 							else
-								ptr += 1 -- consume '\'
+								ptr += 1
 
 								if ptr < sourceSize then
 									const esc = buffer.readu8(buff, ptr)
 
-									if esc == 13 then -- \r
+									if esc == 0 then
+										continue
+									elseif esc == 13 then
 										if ptr + 1 < sourceSize and buffer.readu8(buff, ptr + 1) == 10 then
 											cur_line += 1
 											ptr += 1
 											cur_line_offset = ptr + 1
 										end
-									elseif esc == 122 then -- z
+
 										ptr += 1
+									elseif esc == 122 then
+										ptr += 1
+
 										while ptr < sourceSize do
 											const wc = buffer.readu8(buff, ptr)
+
 											if
 												wc ~= 32
 												and wc ~= 9
@@ -1252,7 +1420,7 @@ const function lex(skip_comments: boolean)
 
 											ptr += 1
 										end
-									elseif esc == 10 then -- \n
+									elseif esc == 10 then
 										cur_line += 1
 										cur_line_offset = ptr + 1
 										ptr += 1
@@ -1261,22 +1429,24 @@ const function lex(skip_comments: boolean)
 									end
 								end
 							end
-						elseif c == 123 then -- {
-							braceStackSize += 1
-							braceStack[braceStackSize] = BraceType.InterpolatedString
+						elseif c == 123 then
+							BraceStackSize += 1
+							BraceStack[BraceStackSize] = BraceType.InterpolatedString
 
 							if ptr + 1 < sourceSize and buffer.readu8(buff, ptr + 1) == 123 then
-								next_type = 289 -- BrokenInterpDoubleBrace
-								next_string = buffer.readstring(buff, sectionStart, ptr - sectionStart)
+								NextType = BrokenInterpDoubleBrace
+								NextString = buffer.readstring(buff, sectionStart, ptr - sectionStart)
 								ptr += 2
 								sectionDone = true
+
 								break
 							end
 
-							next_type = 267 -- InterpStringMid
-							next_string = buffer.readstring(buff, sectionStart, ptr - sectionStart)
+							NextType = InterpStringMid
+							NextString = buffer.readstring(buff, sectionStart, ptr - sectionStart)
 							ptr += 1
 							sectionDone = true
+
 							break
 						else
 							ptr += 1
@@ -1284,49 +1454,57 @@ const function lex(skip_comments: boolean)
 					end
 
 					if not sectionDone then
-						next_type = 286 -- BrokenString
+						NextType = BrokenString
 					end
 				end
 			end
 		else
-			next_type = ch
+			NextType = ch
 		end
-	elseif ch == 96 then -- `
+	elseif ch == 96 then
 		const sectionStart = ptr
 		local sectionDone = false
 
 		while ptr < sourceSize do
 			const c = buffer.readu8(buff, ptr)
 
-			if c == 96 then -- `
-				next_type = 269 -- InterpStringSimple
-				next_string = buffer.readstring(buff, sectionStart, ptr - sectionStart)
+			if c == 96 then
+				NextType = InterpStringSimple
+				NextString = buffer.readstring(buff, sectionStart, ptr - sectionStart)
 				ptr += 1
 				sectionDone = true
+
 				break
-			elseif c == 13 or c == 10 then -- \r / \n
-				next_type = 286 -- BrokenString
+			elseif c == 0 or c == 13 or c == 10 then
+				NextType = BrokenString
 				sectionDone = true
+
 				break
-			elseif c == 92 then -- \
-				-- Allow \u{...} without treating '{' as interpolation start.
+			elseif c == 92 then
 				if ptr + 2 < sourceSize and buffer.readu8(buff, ptr + 1) == 117 and buffer.readu8(buff, ptr + 2) == 123 then
 					ptr += 3
 				else
-					ptr += 1 -- consume '\'
+					ptr += 1
+
 					if ptr < sourceSize then
 						const esc = buffer.readu8(buff, ptr)
 
-						if esc == 13 then -- \r
+						if esc == 0 then
+							continue
+						elseif esc == 13 then
 							if ptr + 1 < sourceSize and buffer.readu8(buff, ptr + 1) == 10 then
 								cur_line += 1
 								ptr += 1
 								cur_line_offset = ptr + 1
 							end
-						elseif esc == 122 then -- z
+
 							ptr += 1
+						elseif esc == 122 then
+							ptr += 1
+
 							while ptr < sourceSize do
 								const wc = buffer.readu8(buff, ptr)
+
 								if wc ~= 32 and wc ~= 9 and wc ~= 13 and wc ~= 10 and wc ~= 11 and wc ~= 12 then
 									break
 								end
@@ -1342,7 +1520,7 @@ const function lex(skip_comments: boolean)
 
 								ptr += 1
 							end
-						elseif esc == 10 then -- \n
+						elseif esc == 10 then
 							cur_line += 1
 							cur_line_offset = ptr + 1
 							ptr += 1
@@ -1351,22 +1529,24 @@ const function lex(skip_comments: boolean)
 						end
 					end
 				end
-			elseif c == 123 then -- {
-				braceStackSize += 1
-				braceStack[braceStackSize] = BraceType.InterpolatedString
+			elseif c == 123 then
+				BraceStackSize += 1
+				BraceStack[BraceStackSize] = BraceType.InterpolatedString
 
 				if ptr + 1 < sourceSize and buffer.readu8(buff, ptr + 1) == 123 then
-					next_type = 289 -- BrokenInterpDoubleBrace
-					next_string = buffer.readstring(buff, sectionStart, ptr - sectionStart)
+					NextType = BrokenInterpDoubleBrace
+					NextString = buffer.readstring(buff, sectionStart, ptr - sectionStart)
 					ptr += 2
 					sectionDone = true
+
 					break
 				end
 
-				next_type = 266 -- InterpStringBegin
-				next_string = buffer.readstring(buff, sectionStart, ptr - sectionStart)
+				NextType = InterpStringBegin
+				NextString = buffer.readstring(buff, sectionStart, ptr - sectionStart)
 				ptr += 1
 				sectionDone = true
+
 				break
 			else
 				ptr += 1
@@ -1374,10 +1554,11 @@ const function lex(skip_comments: boolean)
 		end
 
 		if not sectionDone then
-			next_type = 286 -- BrokenString
+			NextType = BrokenString
 		end
-	elseif ch == 91 then -- [
+	elseif ch == 91 then
 		local count = 0
+
 		while ptr < sourceSize and buffer.readu8(buff, ptr) == 61 do
 			ptr += 1
 			count += 1
@@ -1385,7 +1566,7 @@ const function lex(skip_comments: boolean)
 
 		if ptr < sourceSize and buffer.readu8(buff, ptr) == 91 then
 			ptr += 1
-			-- Long String
+
 			const ls_start = ptr
 			local found = false
 
@@ -1400,58 +1581,68 @@ const function lex(skip_comments: boolean)
 					end
 
 					if cc == count and c2 < sourceSize and buffer.readu8(buff, c2) == 93 then
-						next_type = 278 -- RawString
-						next_string = buffer.readstring(buff, ls_start, ptr - ls_start)
+						NextType = RawString
+						NextString = buffer.readstring(buff, ls_start, ptr - ls_start)
 						ptr = c2 + 1
-						next_aux = count
+						NextAux = count
 						found = true
+
 						break
 					end
 				elseif buffer.readu8(buff, ptr) == 10 then
 					cur_line += 1
 					cur_line_offset = ptr + 1
 				end
+
 				ptr += 1
 			end
+
 			if not found then
-				next_type = 286 -- BrokenString
+				NextType = BrokenString
 			end
 		elseif count == 0 then
-			next_type = 91 -- [
+			NextType = OpenBracket
 		else
-			next_type = 286 -- BrokenString
+			NextType = BrokenString
 		end
-	elseif ch == 64 then -- @
+	elseif ch == 64 then
 		if ptr < sourceSize and buffer.readu8(buff, ptr) == 91 then
 			ptr += 1
-			next_type = 285 -- AttributeOpen
+			NextType = AttributeOpen
 		else
-			next_type = 284 -- Attribute
+			NextType = Attribute
+
 			if ptr < sourceSize then
 				const first = buffer.readu8(buff, ptr)
+
 				if buffer.readu8(IdentifierCharactersLookup, first) == 1 then
 					const name_start = ptr
+
 					ptr += 1
+
 					while ptr < sourceSize do
 						const c = buffer.readu8(buff, ptr)
+
 						if buffer.readu8(IdentifierCharactersLookup, c) ~= 0 then
 							ptr += 1
 						else
 							break
 						end
 					end
-					next_string = buffer.readstring(buff, name_start, ptr - name_start)
+
+					NextString = buffer.readstring(buff, name_start, ptr - name_start)
 				else
-					next_string = ""
+					NextString = ""
 				end
 			else
-				next_string = ""
+				NextString = ""
 			end
 		end
 	else
 		if bit32.btest(ch, 0x80) then
 			local cp = 0
 			local seq_len = 0
+
 			if bit32.band(ch, 0xE0) == 0xC0 then
 				seq_len = 1
 				cp = bit32.band(ch, 0x1F)
@@ -1462,21 +1653,25 @@ const function lex(skip_comments: boolean)
 				seq_len = 3
 				cp = bit32.band(ch, 0x07)
 			else
-				next_type = 288 -- BrokenUnicode
-				seq_len = -1 -- signal fail
+				NextType = BrokenUnicode
+				seq_len = -1
 			end
 
 			if seq_len ~= -1 then
 				local ok = true
+
 				for i = 1, seq_len do
 					if ptr >= sourceSize then
 						ok = false
+
 						break
 					end
 
 					const c = buffer.readu8(buff, ptr)
+
 					if bit32.band(c, 0xC0) ~= 0x80 then
 						ok = false
+
 						break
 					end
 
@@ -1485,53 +1680,59 @@ const function lex(skip_comments: boolean)
 				end
 
 				if ok then
-					next_type = 288 -- BrokenUnicode
-					next_codepoint = cp
+					NextType = BrokenUnicode
+					NextCodepoint = cp
 				else
-					next_type = 288 -- BrokenUnicode
+					NextType = BrokenUnicode
 				end
 			end
 		else
-			next_type = ch
+			NextType = ch
 		end
 	end
 
-	-- Sync State
-	offset = ptr
-	line = cur_line
-	lineOffset = cur_line_offset
-	next_end_line = cur_line
-	next_end_col = ptr - cur_line_offset
+	if ptr > sourceSize then
+		ptr = sourceSize
+	end
+
+	SourceOffset = ptr
+	LineNumber = cur_line
+	LineOffset = cur_line_offset
+	NextEndLine = cur_line
+	NextEndColumn = ptr - cur_line_offset
+
+	if NextType == BrokenInterpDoubleBrace then
+		NextEndColumn -= 2
+	end
 end
 
--- // Parser Interface
+-- from Parser.cpp:nextLexeme
 const function fillNext()
 	while true do
-		lex(not captureComments) -- writes to next_*
+		readNext(not CaptureComments)
 
-		if next_type == 282 or next_type == 283 or next_type == 287 then -- Comment / BlockComment / BrokenComment
-			if captureComments then
-				if commentLocations == EmptyArray then
-					commentLocations = {}
-				end
-				table.insert(commentLocations, {
-					type = next_type,
+		if NextType == Comment or NextType == BlockComment or NextType == BrokenComment then
+			if CaptureComments then
+				table.insert(PendingComments, {
+					type = NextType,
 					location = {
-						begin = vector.create(next_start_line, next_start_col),
-						end_ = vector.create(next_end_line, next_end_col),
+						begin = vector.create(NextStartLine, NextStartColumn),
+						end_ = vector.create(NextEndLine, NextEndColumn),
 					},
 				})
 			end
 
-			if next_type == 282 and next_string and string.byte(next_string :: string, 1) == 33 then -- Comment and '!'
-				if hotcomments == EmptyArray then
-					hotcomments = {}
+			if NextType == Comment and NextString and string.byte(NextString :: string, 1) == 33 then
+				if HotComments == EmptyArray then
+					HotComments = {}
 				end
-				const text = next_string :: string
+
+				const text = NextString :: string
 				local ending = #text
 
 				while ending > 0 do
 					const byte = string.byte(text, ending)
+
 					if byte and Spaces[byte] then
 						ending -= 1
 					else
@@ -1540,19 +1741,22 @@ const function fillNext()
 				end
 
 				table.insert(
-					hotcomments,
+					HotComments,
 					{
-						header = hotcommentHeader,
+						header = HotCommentHeader,
 						location = {
-							begin = vector.create(next_start_line, next_start_col),
-							end_ = vector.create(next_end_line, next_end_col),
+							begin = vector.create(NextStartLine, NextStartColumn),
+							end_ = vector.create(NextEndLine, NextEndColumn),
 						},
 						content = string.sub(text, 2, ending),
 					} :: Syntax.HotComment
 				)
 			end
 
-			if next_type == 287 then return end -- BrokenComment
+			if NextType == BrokenComment then
+				return
+			end
+
 			continue
 		end
 
@@ -1560,98 +1764,118 @@ const function fillNext()
 	end
 end
 
+-- from Parser.cpp:nextLexeme
 const function nextLexeme()
-	-- Save previous current to prev
-	prev_start_line = token_start_line
-	prev_start_col = token_start_col
-	prev_end_line = token_end_line
-	prev_end_col = token_end_col
+	PreviousStartLine = TokenStartLine
+	PreviousStartColumn = TokenStartColumn
+	PreviousEndLine = TokenEndLine
+	PreviousEndColumn = TokenEndColumn
 
-	-- Move NEXT to CURRENT
-	token_type = next_type
-	token_start_line = next_start_line
-	token_start_col = next_start_col
-	token_end_line = next_end_line
-	token_end_col = next_end_col
-	token_string = next_string
-	token_aux = next_aux
-	token_codepoint = next_codepoint
+	TokenType = NextType
+	TokenStartLine = NextStartLine
+	TokenStartColumn = NextStartColumn
+	TokenEndLine = NextEndLine
+	TokenEndColumn = NextEndColumn
+	TokenString = NextString
+	TokenAux = NextAux
+	TokenCodepoint = NextCodepoint
 
-	-- Refill NEXT
+	if #PendingComments > 0 then
+		if CommentLocations == EmptyArray then
+			CommentLocations = {}
+		end
+
+		for Index = 1, #PendingComments do
+			table.insert(CommentLocations, PendingComments[Index])
+		end
+
+		table.clear(PendingComments)
+	end
+
 	fillNext()
 end
 
--- // Parser Commons
-
-const function snapshot(): Syntax.Location
+-- from Lexer.h:Lexeme
+const function currentLocation(): Syntax.Location
 	return {
-		begin = vector.create(token_start_line, token_start_col),
-		end_ = vector.create(token_end_line, token_end_col),
+		begin = vector.create(TokenStartLine, TokenStartColumn),
+		end_ = vector.create(TokenEndLine, TokenEndColumn),
 	}
 end
 
-const function getprev(): Syntax.Location
+-- from Lexer.cpp:Lexer::previousLocation
+const function previousLocation(): Syntax.Location
 	return {
-		begin = vector.create(prev_start_line, prev_start_col),
-		end_ = vector.create(prev_end_line, prev_end_col),
+		begin = vector.create(PreviousStartLine, PreviousStartColumn),
+		end_ = vector.create(PreviousEndLine, PreviousEndColumn),
 	}
 end
 
--- // Error reports
-
+-- from Location.h:Position::operator==
 const function positionsEqual(a: Syntax.Position, b: Syntax.Position): boolean
 	return a.x == b.x and a.y == b.y
 end
 
+-- from Location.h:Location::operator==
 const function locationsEqual(a: Syntax.Location, b: Syntax.Location): boolean
 	return positionsEqual(a.begin, b.begin) and positionsEqual(a.end_, b.end_)
 end
 
+-- from Parser.cpp:ParseError::raise
+const function raise(loc: Syntax.Location, msg: string)
+	error({ location = loc, message = msg } :: Syntax.ParseError, 0)
+end
+
+-- from Parser.cpp:report
 const function report(loc: Syntax.Location, fmt: string, ...: unknown)
-	if #parseErrors > 0 and locationsEqual(parseErrors[#parseErrors].location, loc) then
+	if #ParseErrors > 0 and locationsEqual(ParseErrors[#ParseErrors].location, loc) then
 		return
 	end
 
 	const msg = string.format(fmt, ...)
-	if parseErrors == EmptyArray then
-		parseErrors = {}
-	end
-	table.insert(parseErrors, { location = loc, message = msg })
 
 	if LuauParseErrorLimit == 1 then
-		error(msg, 0)
+		raise(loc, msg)
 	end
 
-	if #parseErrors >= LuauParseErrorLimit and not options.noErrorLimit then
-		error(`Reached error limit ({LuauParseErrorLimit})`, 0)
+	if ParseErrors == EmptyArray then
+		ParseErrors = {}
+	end
+
+	table.insert(ParseErrors, { location = loc, message = msg })
+
+	if #ParseErrors >= LuauParseErrorLimit and not Options.noErrorLimit then
+		raise(loc, `Reached error limit ({LuauParseErrorLimit})`)
 	end
 end
 
+-- from Parser.cpp:expectAndConsumeFail
 const function expectAndConsumeFail(type_: number, context: string?)
-	const typeString = ToString(type_)
-	const lexString = ToString(token_type, token_string, token_codepoint)
+	const typeString = lexemeToString(type_)
+	const lexString = lexemeToString(TokenType, TokenString, TokenCodepoint)
 
 	if context then
-		report(snapshot(), "Expected %s when parsing %s, got %s", typeString, context, lexString)
+		report(currentLocation(), "Expected %s when parsing %s, got %s", typeString, context, lexString)
 	else
-		report(snapshot(), "Expected %s, got %s", typeString, lexString)
+		report(currentLocation(), "Expected %s, got %s", typeString, lexString)
 	end
 end
 
+-- from Parser.cpp:expectMatchAndConsumeFail
 const function expectMatchAndConsumeFail(
 	type_: number,
 	begin_type: number,
-	line: number,
+	LineNumber: number,
 	column: number,
 	extra: string?
 )
-	const typeString = ToString(type_)
-	const matchString = ToString(begin_type)
-	const currString = ToString(token_type, token_string, token_codepoint)
+	const typeString = lexemeToString(type_)
+	const matchString = lexemeToString(begin_type)
+	const currString = lexemeToString(TokenType, TokenString, TokenCodepoint)
 
-	if token_start_line == line then
+	if TokenStartLine == LineNumber then
 		report(
-			snapshot(),
+			currentLocation(),
 			"Expected %s (to close %s at column %d), got %s%s",
 			typeString,
 			matchString,
@@ -1661,22 +1885,23 @@ const function expectMatchAndConsumeFail(
 		)
 	else
 		report(
-			snapshot(),
+			currentLocation(),
 			"Expected %s (to close %s at line %d), got %s%s",
 			typeString,
 			matchString,
-			line + 1,
+			LineNumber + 1,
 			currString,
 			extra or ""
 		)
 	end
 end
 
+-- from Parser.cpp:expectAndConsume
 const function expectAndConsume(type_: number, context: string?): boolean
-	if token_type ~= type_ then
+	if TokenType ~= type_ then
 		expectAndConsumeFail(type_, context)
 
-		if next_type == type_ then
+		if NextType == type_ then
 			nextLexeme()
 			nextLexeme()
 		end
@@ -1685,36 +1910,40 @@ const function expectAndConsume(type_: number, context: string?): boolean
 	end
 
 	nextLexeme()
+
 	return true
 end
 
+-- from Parser.cpp:expectMatchAndConsume
 const function expectMatchAndConsume(
 	value: number,
 	begin_type: number,
-	line: number,
+	LineNumber: number,
 	column: number,
 	searchForMissing: boolean?
 ): boolean
-	if token_type ~= value then
-		expectMatchAndConsumeFail(value, begin_type, line, column)
+	if TokenType ~= value then
+		expectMatchAndConsumeFail(value, begin_type, LineNumber, column)
 
 		if searchForMissing then
-			const currentLine = prev_end_line
-			local type_ = token_type
+			const currentLine = PreviousEndLine
+			local type_ = TokenType
 
-			while currentLine == token_start_line and type_ ~= value and matchRecovery[type_] == 0 do
+			while currentLine == TokenStartLine and type_ ~= value and MatchRecoveryStopOnToken[type_] == 0 do
 				nextLexeme()
-				type_ = token_type
+				type_ = TokenType
 			end
 
 			if type_ == value then
 				nextLexeme()
+
 				return true
 			end
 		else
-			if next_type == value then
+			if NextType == value then
 				nextLexeme()
 				nextLexeme()
+
 				return true
 			end
 		end
@@ -1723,43 +1952,46 @@ const function expectMatchAndConsume(
 	end
 
 	nextLexeme()
+
 	return true
 end
 
+-- from Parser.cpp:expectMatchEndAndConsume
 const function expectMatchEndAndConsume(type_: number, begin_type: number, line: number, column: number): boolean
-	if token_type ~= type_ then
-		if suspect_type ~= 0 and suspect_line > line then
+	if TokenType ~= type_ then
+		if SuspectType ~= Eof and SuspectLine > line then
 			expectMatchAndConsumeFail(type_, begin_type, line, column,
 				string.format(
 				"; did you forget to close %s at line %d?",
-				ToString(suspect_type, token_string, token_codepoint),
-				suspect_line + 1
+				lexemeToString(SuspectType, TokenString, TokenCodepoint),
+				SuspectLine + 1
 				)
 			)
 		else
 			expectMatchAndConsumeFail(type_, begin_type, line, column)
 		end
 
-		if next_type == type_ then
+		if NextType == type_ then
 			nextLexeme()
 			nextLexeme()
+
 			return true
 		end
 
 		return false
 	end
 
-	if token_start_line ~= line and token_start_col ~= column and suspect_line < line then
-		suspect_line = line
-		suspect_type = begin_type
+	if TokenStartLine ~= line and TokenStartColumn ~= column and SuspectLine < line then
+		SuspectLine = line
+		SuspectType = begin_type
 	end
 
 	nextLexeme()
+
 	return true
 end
 
--- // Ast reports
-
+-- from Parser.cpp:reportStatError
 const function reportStatError(
 	location: Syntax.Location,
 	exprs: { Syntax.AstExpr },
@@ -1774,10 +2006,11 @@ const function reportStatError(
 		location = location,
 		expressions = exprs,
 		statements = stats,
-		messageIndex = #parseErrors,
+		messageIndex = #ParseErrors,
 	}
 end
 
+-- from Parser.cpp:reportExprError
 const function reportExprError(
 	location: Syntax.Location,
 	exprs: { Syntax.AstExpr },
@@ -1790,10 +2023,11 @@ const function reportExprError(
 		kind = "ExprError",
 		location = location,
 		expressions = exprs,
-		messageIndex = #parseErrors,
+		messageIndex = #ParseErrors,
 	}
 end
 
+-- from Parser.cpp:reportTypeError
 const function reportTypeError(
 	location: Syntax.Location,
 	types: { Syntax.AstType },
@@ -1807,10 +2041,11 @@ const function reportTypeError(
 		location = location,
 		types = types,
 		isMissing = false,
-		messageIndex = #parseErrors,
+		messageIndex = #ParseErrors,
 	}
 end
 
+-- from Parser.cpp:reportMissingTypeError
 const function reportMissingTypeError(
 	parseErrorLocation: Syntax.Location,
 	astErrorLocation: Syntax.Location,
@@ -1824,76 +2059,77 @@ const function reportMissingTypeError(
 		location = astErrorLocation,
 		types = EmptyArray :: { Syntax.AstType },
 		isMissing = true,
-		messageIndex = #parseErrors,
+		messageIndex = #ParseErrors,
 	}
 end
 
+-- from Parser.cpp:reportNameError
 const function reportNameError(context: string?)
-	const currString = ToString(token_type, token_string, token_codepoint)
+	const currString = lexemeToString(TokenType, TokenString, TokenCodepoint)
+
 	if context then
-		report(snapshot(), "Expected identifier when parsing %s, got %s", context, currString)
+		report(currentLocation(), "Expected identifier when parsing %s, got %s", context, currString)
 	else
-		report(snapshot(), "Expected identifier, got %s", currString)
+		report(currentLocation(), "Expected identifier, got %s", currString)
 	end
 end
 
--- // Locals Helpers
-
+-- from Parser.cpp:restoreLocals
 const function restoreLocals(offset: number)
-	for i = #localStack, offset + 1, -1 do
-		const l = localStack[i] :: Syntax.AstLocal
-		localMap[l.name] = l.shadow
+	for i = #LocalStack, offset + 1, -1 do
+		const l = LocalStack[i] :: Syntax.AstLocal
+
+		LocalMap[l.name] = l.shadow
 	end
 
-	for i = #localStack, offset + 1, -1 do
-		localStack[i] = nil
+	for i = #LocalStack, offset + 1, -1 do
+		LocalStack[i] = nil
 	end
 end
 
+-- from Parser.cpp:pushLocal
 const function pushLocal(binding: Syntax.Binding): Syntax.AstLocal
 	const name = binding.name.value
-	const shadow = localMap[name]
+	const shadow = LocalMap[name]
 
 	const local_ = {
 		name = name,
 		location = binding.location,
 		shadow = shadow,
-		functionDepth = #functionStack - 1,
-		loopDepth = functionStack[#functionStack].loopDepth,
+		functionDepth = #FunctionStack - 1,
+		loopDepth = FunctionStack[#FunctionStack].LoopDepth,
 		annotation = binding.annotation,
 		isConst = binding.isConst == true,
 		isExported = false,
 	} :: Syntax.AstLocal
 
-	localMap[name] = local_
-	table.insert(localStack, local_)
+	LocalMap[name] = local_
+	table.insert(LocalStack, local_)
 
 	return local_
 end
 
+-- from Parser.cpp:incrementRecursionCounter
 const function incrementRecursionCounter(context: string)
-	recursionCounter += 1
+	RecursionCounter += 1
 
-	if recursionCounter > LuauRecursionLimit then
-		const msg = `Exceeded allowed recursion depth; simplify your {context} to make the code compile`
-		report(snapshot(), "%s", msg)
-		error(msg, 0)
+	if RecursionCounter > LuauRecursionLimit then
+		raise(currentLocation(), `Exceeded allowed recursion depth; simplify your {context} to make the code compile`)
 	end
 end
 
+-- from Parser.cpp:isExprLValue
 const function isExprLValue(expr: Syntax.AstExpr): boolean
 	if expr.kind == "ExprLocal" then
 		const local_ = expr["local"]
-		return local_.isConst ~= true
-	end
 
-	if expr.kind == "ExprGlobal" and Flags.DebugLuauUserDefinedClasses and classesWithinModule[expr.name] then
-		return false
+		return local_.isConst ~= true
 	end
 
 	return ExprLValues[expr.kind] == true
 end
 
+-- from Parser.cpp:reportLValueError
 const function reportLValueError(expr: Syntax.AstExpr): Syntax.AstExprError
 	if expr.kind == "ExprLocal" and expr["local"].isConst == true then
 		return reportExprError(
@@ -1904,51 +2140,34 @@ const function reportLValueError(expr: Syntax.AstExpr): Syntax.AstExprError
 		)
 	end
 
-	if expr.kind == "ExprGlobal" and Flags.DebugLuauUserDefinedClasses then
-		const classStat = classesWithinModule[expr.name]
-		if classStat then
-			return reportExprError(
-				expr.location,
-				{ expr },
-				"'%s' refers to a class and cannot be used as a variable name (defined on line %d)",
-				expr.name,
-				classStat.location.begin.x + 1
-			)
-		end
-	end
-
 	return reportExprError(expr.location, { expr }, "Assigned expression must be a variable or a field")
 end
 
--- // The core of the code
+local TypeFunctionDepth = 0
 
-local typeFunctionDepth = 0
+const Parser = {} :: ParserMethods
 
-type ParserFunctionTable = {
-	parseStat: () -> Syntax.AstStat,
-	parseReturnType: () -> Syntax.AstTypePack,
-	parseSimpleType: (boolean, boolean) -> (Syntax.AstType?, Syntax.AstTypePack?),
-	parseExpr: (number?) -> Syntax.AstExpr,
-}
-
-const ParserFunctions = {} :: ParserFunctionTable
-
+-- from Parser.cpp:parseNameOpt
 const function parseNameScalars(context: string?): (string?, number, number, number, number)
-	if token_type ~= 281 then
+	if TokenType ~= Name then
 		reportNameError(context)
-		return nil, token_start_line, token_start_col, token_end_line, token_end_col
+
+		return nil, TokenStartLine, TokenStartColumn, TokenStartLine, TokenStartColumn
 	end
 
-	const name = token_string :: string
-	const startLine, startColumn = token_start_line, token_start_col
-	const endLine, endColumn = token_end_line, token_end_col
+	const name = TokenString :: string
+	const startLine, startColumn = TokenStartLine, TokenStartColumn
+	const endLine, endColumn = TokenEndLine, TokenEndColumn
 
 	nextLexeme()
+
 	return name, startLine, startColumn, endLine, endColumn
 end
 
-const function parseNameOptImpl(context: string?): Syntax.Binding?
+-- from Parser.cpp:parseNameOpt
+const function parseNameOpt(context: string?): Syntax.Binding?
 	const name, startLine, startColumn, endLine, endColumn = parseNameScalars(context)
+
 	if not name then
 		return nil
 	end
@@ -1964,14 +2183,10 @@ const function parseNameOptImpl(context: string?): Syntax.Binding?
 	return result
 end
 
--- Type ::=
---      nil |
---      Name[`.' Name] [`<' namelist `>'] |
---      `{' [PropList] `}' |
---      `(' [TypeList] `)' `->` ReturnType
---      `typeof` Type
-const function parseTypeSuffixImpl(type_: Syntax.AstType?, beginLine: number, beginColumn: number): Syntax.AstType
+-- from Parser.cpp:parseTypeSuffix
+const function parseTypeSuffix(type_: Syntax.AstType?, beginLine: number, beginColumn: number): Syntax.AstType
 	const parts = {} :: { Syntax.AstType }
+
 	if type_ then
 		table.insert(parts, type_)
 	end
@@ -1982,76 +2197,79 @@ const function parseTypeSuffixImpl(type_: Syntax.AstType?, beginLine: number, be
 	local isIntersection = false
 	local optionalCount = 0
 
-	const separatorPositions: { Syntax.Position }? = if storeCstData then {} else nil
+	const separatorPositions: { Syntax.Position }? = if StoreCstData then {} else nil
 	local leadingPosition: Syntax.Position? = nil
 
 	while true do
-		const t = token_type
-		const separatorLine, separatorColumn = token_start_line, token_start_col
+		const t = TokenType
+		const separatorLine, separatorColumn = TokenStartLine, TokenStartColumn
 
-		if t == 124 then
+		if t == Pipe then
 			nextLexeme()
 
-			const oldRecursion = recursionCounter
+			const oldRecursion = RecursionCounter
 
-			const typePart, _ = ParserFunctions.parseSimpleType(false, false)
+			const typePart = (Parser.parseSimpleType(false, false))
+
 			if typePart then
 				table.insert(parts, typePart)
 			end
 
-			recursionCounter = oldRecursion
+			RecursionCounter = oldRecursion
 
 			isUnion = true
 
 			if separatorPositions then
 				const separatorPosition = vector.create(separatorLine, separatorColumn)
+
 				if type_ == nil and not leadingPosition then
 					leadingPosition = separatorPosition
 				else
 					table.insert(separatorPositions, separatorPosition)
 				end
 			end
-		elseif t == 63 then
-			const loc = snapshot()
+		elseif t == Question then
+			const loc = currentLocation()
+
 			nextLexeme()
 
 			table.insert(parts, { kind = "TypeOptional", location = loc } :: Syntax.AstTypeOptional)
 
 			optionalCount += 1
 			isUnion = true
-		elseif t == 38 then
+		elseif t == Ampersand then
 			nextLexeme()
 
-			const oldRecursion = recursionCounter
+			const oldRecursion = RecursionCounter
 
-			const typePart, _ = ParserFunctions.parseSimpleType(false, false)
+			const typePart = (Parser.parseSimpleType(false, false))
+
 			if typePart then
 				table.insert(parts, typePart)
 			end
 
-			recursionCounter = oldRecursion
+			RecursionCounter = oldRecursion
 
 			isIntersection = true
 
 			if separatorPositions then
 				const separatorPosition = vector.create(separatorLine, separatorColumn)
+
 				if type_ == nil and not leadingPosition then
 					leadingPosition = separatorPosition
 				else
 					table.insert(separatorPositions, separatorPosition)
 				end
 			end
-		elseif t == 262 then
-			report(snapshot(), "Unexpected '...' after type annotation")
+		elseif t == Dot3 then
+			report(currentLocation(), "Unexpected '...' after type annotation")
 			nextLexeme()
 		else
 			break
 		end
 
 		if #parts > LuauTypeLengthLimit + optionalCount then
-			const msg = "Exceeded allowed type length; simplify your type annotation to make the code compile"
-			report(parts[#parts].location, "%s", msg)
-			error(msg, 0)
+			raise(parts[#parts].location, "Exceeded allowed type length; simplify your type annotation to make the code compile")
 		end
 	end
 
@@ -2077,6 +2295,7 @@ const function parseTypeSuffixImpl(type_: Syntax.AstType?, beginLine: number, be
 
 	if isUnion then
 		const node = { kind = "TypeUnion", location = loc, types = parts } :: Syntax.AstTypeUnion
+
 		if separatorPositions then
 			node.cstNode = {
 				kind = "CstTypeUnion",
@@ -2084,11 +2303,13 @@ const function parseTypeSuffixImpl(type_: Syntax.AstType?, beginLine: number, be
 				separatorPositions = separatorPositions,
 			}
 		end
+
 		return node
 	end
 
 	if isIntersection then
 		const node = { kind = "TypeIntersection", location = loc, types = parts } :: Syntax.AstTypeIntersection
+
 		if separatorPositions then
 			node.cstNode = {
 				kind = "CstTypeIntersection",
@@ -2096,46 +2317,54 @@ const function parseTypeSuffixImpl(type_: Syntax.AstType?, beginLine: number, be
 				separatorPositions = separatorPositions,
 			}
 		end
+
 		return node
 	end
 
 	return parts[1]
 end
 
-const function parseTypeImpl(inDeclarationContext: boolean?): Syntax.AstType
-	const oldRec = recursionCounter
-	-- recursion counter is incremented in parseSimpleType and/or parseTypeSuffix
+-- from Parser.cpp:parseType
+const function parseType(inDeclarationContext: boolean?): Syntax.AstType
+	const oldRec = RecursionCounter
 
-	const beginLine, beginColumn = token_start_line, token_start_col
+	const beginLine, beginColumn = TokenStartLine, TokenStartColumn
 
 	local type_: Syntax.AstType? = nil
 
-	if token_type ~= 124 and token_type ~= 38 then
-		type_ = ParserFunctions.parseSimpleType(false, inDeclarationContext or false)
-		recursionCounter = oldRec
+	if TokenType ~= Pipe and TokenType ~= Ampersand then
+		type_ = Parser.parseSimpleType(false, inDeclarationContext or false)
+		RecursionCounter = oldRec
 	end
 
-	const typeWithSuffix = parseTypeSuffixImpl(type_, beginLine, beginColumn)
-	recursionCounter = oldRec
+	const typeWithSuffix = parseTypeSuffix(type_, beginLine, beginColumn)
+
+	RecursionCounter = oldRec
 
 	return typeWithSuffix
 end
 
-const function parseOptionalTypeImpl(): Syntax.AstType?
-	if token_type == 58 then
+-- from Parser.cpp:parseOptionalType
+const function parseOptionalType(): Syntax.AstType?
+	if TokenType == Colon then
 		nextLexeme()
-		return parseTypeImpl(false)
+
+		return parseType(false)
 	else
 		return nil
 	end
 end
 
+-- from Parser.cpp:parseBinding
 const function parseBinding(isConst: boolean?): Syntax.Binding
-	local name, startLine, startColumn, endLine, endColumn = parseNameScalars("variable name")
-	name = name or "%error-id%"
+	const tokenEndLine, tokenEndColumn = TokenEndLine, TokenEndColumn
+	const parsedName, startLine, startColumn, parsedEndLine, parsedEndColumn = parseNameScalars("variable name")
+	const name = parsedName or "%error-id%"
+	const endLine = if parsedName then parsedEndLine else tokenEndLine
+	const endColumn = if parsedName then parsedEndColumn else tokenEndColumn
 
-	const colonPos = if storeCstData and token_type == 58 then vector.create(token_start_line, token_start_col) else nil
-	const annotation = parseOptionalTypeImpl()
+	const colonPos = if StoreCstData and TokenType == Colon then vector.create(TokenStartLine, TokenStartColumn) else nil
+	const annotation = parseOptionalType()
 
 	return {
 		name = { value = name },
@@ -2149,15 +2378,14 @@ const function parseBinding(isConst: boolean?): Syntax.Binding
 	} :: Syntax.Binding
 end
 
-const function parseVariadicArgumentTypePackImpl(): Syntax.AstTypePackVariadic | Syntax.AstTypePackGeneric
-	-- Generic: a...
-	if token_type == 281 and next_type == 262 then
+-- from Parser.cpp:parseVariadicArgumentTypePack
+const function parseVariadicArgumentTypePack(): Syntax.AstTypePackVariadic | Syntax.AstTypePackGeneric
+	if TokenType == Name and NextType == Dot3 then
 		const name, startLine, startColumn = parseNameScalars("generic name")
-		const endStartLine, endStartColumn = token_start_line, token_start_col
-		const endLine, endColumn = token_end_line, token_end_col
+		const endStartLine, endStartColumn = TokenStartLine, TokenStartColumn
+		const endLine, endColumn = TokenEndLine, TokenEndColumn
 
-		-- This will not fail because of the lookahead guard.
-		expectAndConsume(262, "generic type pack annotation")
+		expectAndConsume(Dot3, "generic type pack annotation")
 
 		const node = {
 			kind = "TypePackGeneric",
@@ -2168,7 +2396,7 @@ const function parseVariadicArgumentTypePackImpl(): Syntax.AstTypePackVariadic |
 			genericName = name :: string,
 		} :: Syntax.AstTypePackGeneric
 
-		if storeCstData then
+		if StoreCstData then
 			node.cstNode = {
 				kind = "CstTypePackGeneric",
 				ellipsisPosition = vector.create(endStartLine, endStartColumn),
@@ -2176,8 +2404,8 @@ const function parseVariadicArgumentTypePackImpl(): Syntax.AstTypePackVariadic |
 		end
 
 		return node
-	else -- Variadic: T
-		const varTy = parseTypeImpl(false)
+	else
+		const varTy = parseType(false)
 
 		return {
 			kind = "TypePackVariadic",
@@ -2187,7 +2415,7 @@ const function parseVariadicArgumentTypePackImpl(): Syntax.AstTypePackVariadic |
 	end
 end
 
--- bindinglist ::= (binding | `...') [`,' bindinglist]
+-- from Parser.cpp:parseBindingList
 const function parseBindingList(
 	result: { Syntax.Binding },
 	allowDot3: boolean,
@@ -2203,18 +2431,20 @@ const function parseBindingList(
 	end
 
 	while true do
-		if token_type == 262 and allowDot3 then
-			const varargLocation = snapshot()
+		if TokenType == Dot3 and allowDot3 then
+			const varargLocation = currentLocation()
+
 			nextLexeme()
 
 			local tailAnnotation: Syntax.AstTypePack? = nil
-			if token_type == 58 then
+
+			if TokenType == Colon then
 				if varargAnnotColonPos then
-					varargAnnotColonPos[1] = vector.create(token_start_line, token_start_col)
+					varargAnnotColonPos[1] = vector.create(TokenStartLine, TokenStartColumn)
 				end
 
 				nextLexeme()
-				tailAnnotation = parseVariadicArgumentTypePackImpl()
+				tailAnnotation = parseVariadicArgumentTypePack()
 			end
 
 			if commaPositions and localCommaPositions then
@@ -2228,12 +2458,12 @@ const function parseBindingList(
 
 		table.insert(result, parseBinding(isConst))
 
-		if token_type ~= 44 then
+		if TokenType ~= Comma then
 			break
 		end
 
 		if localCommaPositions then
-			table.insert(localCommaPositions, vector.create(token_start_line, token_start_col))
+			table.insert(localCommaPositions, vector.create(TokenStartLine, TokenStartColumn))
 		end
 
 		nextLexeme()
@@ -2248,24 +2478,26 @@ const function parseBindingList(
 	return false, nil, nil
 end
 
+-- from Parser.cpp:parseBlockNoScope
 const function parseBlockNoScope(): Syntax.AstStatBlock
 	const body: { Syntax.AstStat } = {}
 
-	const prevPos = vector.create(prev_end_line, prev_end_col)
+	const prevPos = vector.create(PreviousEndLine, PreviousEndColumn)
 
-	while not BlockFollow[token_type] do
-		const oldRecursion = recursionCounter
+	while not BlockFollow[TokenType] do
+		const oldRecursion = RecursionCounter
+
 		incrementRecursionCounter("block")
 
-		const stat = ParserFunctions.parseStat()
+		const stat = Parser.parseStat()
 
-		recursionCounter = oldRecursion
+		RecursionCounter = oldRecursion
 
-		if token_type == 59 then
+		if TokenType == Semicolon then
 			nextLexeme()
 			stat.hasSemicolon = true
 
-			stat.location.end_ = vector.create(prev_end_line, prev_end_col)
+			stat.location = { begin = stat.location.begin, end_ = vector.create(PreviousEndLine, PreviousEndColumn) }
 		end
 
 		table.insert(body, stat)
@@ -2279,93 +2511,126 @@ const function parseBlockNoScope(): Syntax.AstStatBlock
 		kind = "StatBlock",
 		location = {
 			begin = prevPos,
-			end_ = vector.create(token_start_line, token_start_col),
+			end_ = vector.create(TokenStartLine, TokenStartColumn),
 		},
 		body = body,
-		hasEnd = false,
+		hasEnd = true,
 	} :: Syntax.AstStatBlock
 end
 
--- chunk ::= {stat [`;']} [laststat [`;']]
--- block ::= chunk
+-- from Parser.cpp:parseBlock
 const function parseBlock(): Syntax.AstStatBlock
-	const localsBegin = #localStack
+	const localsBegin = #LocalStack
 	const result = parseBlockNoScope()
+
 	restoreLocals(localsBegin)
+
 	return result
 end
 
--- if exp then block {elseif exp then block} [else block] end
-const function parseIfImpl(): Syntax.AstStatIf
-	const startLine, startColumn = token_start_line, token_start_col
+-- from Parser.cpp:parseElseBody
+const function parseElseBody(
+	thenbody: Syntax.AstStatBlock,
+	matchThenType: number,
+	matchThenLine: number,
+	matchThenColumn: number
+): (Syntax.AstStat?, number, number, Syntax.Location?)
+	if TokenType == ReservedElseif then
+		thenbody.hasEnd = true
+
+		const oldRecursionCount = RecursionCounter
+
+		incrementRecursionCounter("elseif")
+
+		const elseLocation = currentLocation()
+		const elsebody = Parser.parseIf()
+
+		RecursionCounter = oldRecursionCount
+
+		return elsebody, elsebody.location.end_.x, elsebody.location.end_.y, elseLocation
+	end
+
+	local elsebody: Syntax.AstStat? = nil
+	local elseLocation: Syntax.Location? = nil
+	local matchType, matchLine, matchColumn = matchThenType, matchThenLine, matchThenColumn
+
+	if TokenType == ReservedElse then
+		thenbody.hasEnd = true
+		elseLocation = currentLocation()
+		matchType, matchLine, matchColumn = TokenType, TokenStartLine, TokenStartColumn
+
+		const elseEndLine, elseEndColumn = TokenEndLine, TokenEndColumn
+
+		nextLexeme()
+
+		const body = parseBlock()
+
+		body.location.begin = vector.create(elseEndLine, elseEndColumn)
+		elsebody = body
+	end
+
+	const endLine, endColumn = TokenEndLine, TokenEndColumn
+
+	const hasEnd = expectMatchEndAndConsume(ReservedEnd, matchType, matchLine, matchColumn)
+
+	if elsebody then
+		if elsebody.kind == "StatBlock" then
+			elsebody.hasEnd = hasEnd
+		end
+	else
+		thenbody.hasEnd = hasEnd
+	end
+
+	return elsebody, endLine, endColumn, elseLocation
+end
+
+-- from Parser.cpp:parseIfLocalCondition
+const function parseIfLocalCondition(startLine: number, startColumn: number): Syntax.AstStatIf
+	const conditionIsConst = TokenType == Name and TokenString == "const"
+	const conditionKeywordLocation = currentLocation()
 
 	nextLexeme()
 
-	const cond = ParserFunctions.parseExpr()
+	const binding = parseBinding(conditionIsConst)
 
-	const Then_start_line, Then_start_col = token_start_line, token_start_col
-	const Then_end_line, Then_end_col = token_end_line, token_end_col
+	if TokenType == Comma then
+		report(currentLocation(), "Expected '=' after variable name in 'if local', got ','; only a single binding is allowed")
+	end
+
+	local conditionEqualsLocation: Syntax.Location? = nil
+
+	if TokenType == Assign then
+		conditionEqualsLocation = currentLocation()
+	end
+
+	expectAndConsume(Assign, "if local declaration")
+
+	const cond = Parser.parseExpr()
+
+	const localsBegin = #LocalStack
+	const conditionLocal = pushLocal(binding)
+
+	const matchThenType = TokenType
+	const matchThenLine, matchThenColumn = TokenStartLine, TokenStartColumn
+	const matchThenEndLine, matchThenEndColumn = TokenEndLine, TokenEndColumn
 
 	local thenLocation: Syntax.Location? = nil
-	if expectAndConsume(308, "if statement") then
+
+	if expectAndConsume(ReservedThen, "if statement") then
 		thenLocation = {
-			begin = vector.create(Then_start_line, Then_start_col),
-			end_ = vector.create(Then_end_line, Then_end_col),
+			begin = vector.create(matchThenLine, matchThenColumn),
+			end_ = vector.create(matchThenEndLine, matchThenEndColumn),
 		}
 	end
 
 	const thenbody = parseBlock()
 
-	local elsebody: Syntax.AstStat? = nil
-	local endLine, endColumn = token_end_line, token_end_col
-	local elseLocation: Syntax.Location? = nil
+	restoreLocals(localsBegin)
 
-	if token_type == 295 then
-		thenbody.hasEnd = true
-		const oldRecursionCount = recursionCounter
-		incrementRecursionCounter("elseif")
+	const elsebody, endLine, endColumn, elseLocation =
+		parseElseBody(thenbody, matchThenType, matchThenLine, matchThenColumn)
 
-		elseLocation = snapshot()
-		elsebody = parseIfImpl()
-		endLine, endColumn = elsebody.location.end_.x, elsebody.location.end_.y
-
-		recursionCounter = oldRecursionCount
-	else
-		local ThenElse_type = token_type
-
-		local ThenElse_start_line, ThenElse_start_col = token_start_line, token_start_col
-		local ThenElse_end_line, ThenElse_end_col = token_end_line, token_end_col
-
-		if token_type == 294 then
-			thenbody.hasEnd = true
-			elseLocation = snapshot()
-
-			ThenElse_type = token_type
-
-			ThenElse_start_line, ThenElse_start_col = token_start_line, token_start_col
-			ThenElse_end_line, ThenElse_end_col = token_end_line, token_end_col
-
-			nextLexeme()
-
-			const body = parseBlock()
-			body.location.begin = vector.create(ThenElse_end_line, ThenElse_end_col)
-			elsebody = body
-		end
-
-		endLine, endColumn = token_end_line, token_end_col
-
-		const hasEnd = expectMatchEndAndConsume(296, ThenElse_type, ThenElse_start_line, ThenElse_start_col)
-
-		if elsebody then
-			if elsebody.kind == "StatBlock" then
-				elsebody.hasEnd = hasEnd
-			end
-		else
-			thenbody.hasEnd = hasEnd
-		end
-	end
-
-	return {
+	const node = {
 		kind = "StatIf",
 		location = {
 			begin = vector.create(startLine, startColumn),
@@ -2376,33 +2641,122 @@ const function parseIfImpl(): Syntax.AstStatIf
 		elsebody = elsebody,
 		thenLocation = thenLocation,
 		elseLocation = elseLocation,
+		conditionLocal = conditionLocal,
+		conditionIsConst = conditionIsConst,
+		conditionKeywordLocation = conditionKeywordLocation,
+		conditionEqualsLocation = conditionEqualsLocation,
 	} :: Syntax.AstStatIf
+
+	if StoreCstData then
+		node.cstNode = {
+			kind = "CstStatIf",
+			annotationColonPosition = binding.colonPosition,
+		}
+	end
+
+	return node
 end
 
--- while exp do block end
-const function parseWhileImpl(): Syntax.AstStatWhile
-	const startLine, startColumn = token_start_line, token_start_col
+-- from Parser.cpp:parseWhileLocalCondition
+const function parseWhileLocalCondition(startLine: number, startColumn: number): Syntax.AstStatWhile
+	const conditionIsConst = TokenType == Name and TokenString == "const"
+	const conditionKeywordLocation = currentLocation()
+
 	nextLexeme()
 
-	const cond = ParserFunctions.parseExpr()
+	const binding = parseBinding(conditionIsConst)
 
-	const Do_type = token_type
+	if TokenType == Comma then
+		report(currentLocation(), "Expected '=' after variable name in 'while local', got ','; only a single binding is allowed")
+	end
 
-	const Do_start_line, Do_start_col = token_start_line, token_start_col
-	const Do_end_line, Do_end_col = token_end_line, token_end_col
+	local conditionEqualsLocation: Syntax.Location? = nil
 
-	const hasDo = expectAndConsume(293, "while loop")
+	if TokenType == Assign then
+		conditionEqualsLocation = currentLocation()
+	end
 
-	functionStack[#functionStack].loopDepth += 1
+	expectAndConsume(Assign, "while local declaration")
+
+	const cond = Parser.parseExpr()
+
+	const matchDoType = TokenType
+	const matchDoLine, matchDoColumn = TokenStartLine, TokenStartColumn
+	const matchDoEndLine, matchDoEndColumn = TokenEndLine, TokenEndColumn
+
+	const hasDo = expectAndConsume(ReservedDo, "while loop")
+
+	const localsBegin = #LocalStack
+	const conditionLocal = pushLocal(binding)
+
+	FunctionStack[#FunctionStack].LoopDepth += 1
 
 	const body = parseBlock()
 
-	functionStack[#functionStack].loopDepth -= 1
+	FunctionStack[#FunctionStack].LoopDepth -= 1
 
-	const endLine, endColumn = token_end_line, token_end_col
-	const hasEnd = expectMatchEndAndConsume(296, Do_type, Do_start_line, Do_start_col)
+	restoreLocals(localsBegin)
 
-	body.hasEnd = hasEnd
+	const endLine, endColumn = TokenEndLine, TokenEndColumn
+
+	body.hasEnd = expectMatchEndAndConsume(ReservedEnd, matchDoType, matchDoLine, matchDoColumn)
+
+	const node = {
+		kind = "StatWhile",
+		location = {
+			begin = vector.create(startLine, startColumn),
+			end_ = vector.create(endLine, endColumn),
+		},
+		condition = cond,
+		body = body,
+		hasDo = hasDo,
+		doLocation = {
+			begin = vector.create(matchDoLine, matchDoColumn),
+			end_ = vector.create(matchDoEndLine, matchDoEndColumn),
+		},
+		conditionLocal = conditionLocal,
+		conditionIsConst = conditionIsConst,
+		conditionKeywordLocation = conditionKeywordLocation,
+		conditionEqualsLocation = conditionEqualsLocation,
+	} :: Syntax.AstStatWhile
+
+	if StoreCstData then
+		node.cstNode = {
+			kind = "CstStatWhile",
+			annotationColonPosition = binding.colonPosition,
+		}
+	end
+
+	return node
+end
+
+-- from Parser.cpp:parseWhile
+const function parseWhile(): Syntax.AstStatWhile
+	const startLine, startColumn = TokenStartLine, TokenStartColumn
+
+	nextLexeme()
+
+	if TokenType == ReservedLocal or (TokenType == Name and TokenString == "const" and NextType == Name) then
+		return parseWhileLocalCondition(startLine, startColumn)
+	end
+
+	const cond = Parser.parseExpr()
+
+	const matchDoType = TokenType
+	const matchDoLine, matchDoColumn = TokenStartLine, TokenStartColumn
+	const matchDoEndLine, matchDoEndColumn = TokenEndLine, TokenEndColumn
+
+	const hasDo = expectAndConsume(ReservedDo, "while loop")
+
+	FunctionStack[#FunctionStack].LoopDepth += 1
+
+	const body = parseBlock()
+
+	FunctionStack[#FunctionStack].LoopDepth -= 1
+
+	const endLine, endColumn = TokenEndLine, TokenEndColumn
+
+	body.hasEnd = expectMatchEndAndConsume(ReservedEnd, matchDoType, matchDoLine, matchDoColumn)
 
 	return {
 		kind = "StatWhile",
@@ -2414,37 +2768,39 @@ const function parseWhileImpl(): Syntax.AstStatWhile
 		body = body,
 		hasDo = hasDo,
 		doLocation = {
-			begin = vector.create(Do_start_line, Do_start_col),
-			end_ = vector.create(Do_end_line, Do_end_col),
+			begin = vector.create(matchDoLine, matchDoColumn),
+			end_ = vector.create(matchDoEndLine, matchDoEndColumn),
 		},
 	} :: Syntax.AstStatWhile
 end
 
--- repeat block until exp
-const function parseRepeatImpl(): Syntax.AstStatRepeat
-	const startLine, startColumn = token_start_line, token_start_col
+-- from Parser.cpp:parseRepeat
+const function parseRepeat(): Syntax.AstStatRepeat
+	const startLine, startColumn = TokenStartLine, TokenStartColumn
 
-	const Repeat_type = token_type
-	const Repeat_start_line, Repeat_start_col = token_start_line, token_start_col
+	const Repeat_type = TokenType
+	const Repeat_start_line, Repeat_start_col = TokenStartLine, TokenStartColumn
 
-	nextLexeme() -- repeat
+	nextLexeme()
 
-	const localsBegin = #localStack
+	const localsBegin = #LocalStack
 
-	functionStack[#functionStack].loopDepth += 1
+	FunctionStack[#FunctionStack].LoopDepth += 1
 
 	const body = parseBlockNoScope()
 
-	functionStack[#functionStack].loopDepth -= 1
+	FunctionStack[#FunctionStack].LoopDepth -= 1
 
 	local untilLine, untilColumn = 0, 0
-	const hasUntil = expectMatchEndAndConsume(310, Repeat_type, Repeat_start_line, Repeat_start_col)
+	const hasUntil = expectMatchEndAndConsume(ReservedUntil, Repeat_type, Repeat_start_line, Repeat_start_col)
+
 	body.hasEnd = hasUntil
+
 	if hasUntil then
-		untilLine, untilColumn = prev_start_line, prev_start_col
+		untilLine, untilColumn = PreviousStartLine, PreviousStartColumn
 	end
 
-	const cond = ParserFunctions.parseExpr()
+	const cond = Parser.parseExpr()
 
 	restoreLocals(localsBegin)
 
@@ -2459,7 +2815,7 @@ const function parseRepeatImpl(): Syntax.AstStatRepeat
 		hasUntil = hasUntil,
 	} :: Syntax.AstStatRepeat
 
-	if storeCstData then
+	if StoreCstData then
 		node.cstNode = {
 			kind = "CstStatRepeat",
 			untilPosition = vector.create(untilLine, untilColumn),
@@ -2469,29 +2825,31 @@ const function parseRepeatImpl(): Syntax.AstStatRepeat
 	return node
 end
 
--- do block end
-const function parseDoImpl(): Syntax.AstStatBlock
-	const startLine, startColumn = token_start_line, token_start_col
+-- from Parser.cpp:parseDo
+const function parseDo(): Syntax.AstStatBlock
+	const startLine, startColumn = TokenStartLine, TokenStartColumn
 
-	const Do_type = token_type
-	const Do_start_line, Do_start_col = token_start_line, token_start_col
+	const Do_type = TokenType
+	const Do_start_line, Do_start_col = TokenStartLine, TokenStartColumn
 
-	nextLexeme() -- do
+	nextLexeme()
 
-	const statsStartLine, statsStartColumn = token_start_line, token_start_col
+	const statsStartLine, statsStartColumn = TokenStartLine, TokenStartColumn
 
 	const body = parseBlock()
+
 	body.location.begin = vector.create(startLine, startColumn)
 
-	const endStartLine, endStartColumn = token_start_line, token_start_col
-	const endLine, endColumn = token_end_line, token_end_col
-	body.hasEnd = expectMatchEndAndConsume(296, Do_type, Do_start_line, Do_start_col)
+	const endStartLine, endStartColumn = TokenStartLine, TokenStartColumn
+	const endLine, endColumn = TokenEndLine, TokenEndColumn
+
+	body.hasEnd = expectMatchEndAndConsume(ReservedEnd, Do_type, Do_start_line, Do_start_col)
 
 	if body.hasEnd then
 		body.location.end_ = vector.create(endLine, endColumn)
 	end
 
-	if storeCstData then
+	if StoreCstData then
 		body.cstNode = {
 			kind = "CstStatDo",
 			statsStart = vector.create(statsStartLine, statsStartColumn),
@@ -2504,12 +2862,13 @@ const function parseDoImpl(): Syntax.AstStatBlock
 	return body
 end
 
--- break
-const function parseBreakImpl(): Syntax.AstStatBreak | Syntax.AstStatError
-	const start = snapshot()
-	nextLexeme() -- break
+-- from Parser.cpp:parseBreak
+const function parseBreak(): Syntax.AstStatBreak | Syntax.AstStatError
+	const start = currentLocation()
 
-	if functionStack[#functionStack].loopDepth == 0 then
+	nextLexeme()
+
+	if FunctionStack[#FunctionStack].LoopDepth == 0 then
 		return reportStatError(
 			start,
 			{},
@@ -2524,9 +2883,9 @@ const function parseBreakImpl(): Syntax.AstStatBreak | Syntax.AstStatError
 	}
 end
 
--- continue
-const function parseContinueImpl(start: Syntax.Location): Syntax.AstStatContinue | Syntax.AstStatError
-	if functionStack[#functionStack].loopDepth == 0 then
+-- from Parser.cpp:parseContinue
+const function parseContinue(start: Syntax.Location): Syntax.AstStatContinue | Syntax.AstStatError
+	if FunctionStack[#FunctionStack].LoopDepth == 0 then
 		return reportStatError(
 			start,
 			{},
@@ -2535,95 +2894,102 @@ const function parseContinueImpl(start: Syntax.Location): Syntax.AstStatContinue
 		)
 	end
 
-	-- note: the token is already parsed for us!
-
 	return {
 		kind = "StatContinue",
 		location = start,
 	}
 end
 
+-- from Parser.cpp:extractAnnotationColonPositions
 const function extractAnnotationColonPositions(bindings: { Syntax.Binding }): { Syntax.Position? }
 	const positions: { Syntax.Position? } = {}
+
 	for i, binding in bindings do
 		positions[i] = binding.colonPosition
 	end
+
 	return positions
 end
 
--- explist ::= {exp `,'} exp
-const function parseExprListImpl(result: { Syntax.AstExpr }, commaPositions: { Syntax.Position }?)
-	table.insert(result, ParserFunctions.parseExpr())
+-- from Parser.cpp:parseExprList
+const function parseExprList(result: { Syntax.AstExpr }, commaPositions: { Syntax.Position }?)
+	table.insert(result, Parser.parseExpr())
 
-	while token_type == 44 do
+	while TokenType == Comma do
 		if commaPositions then
-			table.insert(commaPositions, vector.create(token_start_line, token_start_col))
+			table.insert(commaPositions, vector.create(TokenStartLine, TokenStartColumn))
 		end
 
 		nextLexeme()
-		if token_type == 41 then
-			report(snapshot(), "Expected expression after ',' but got ')' instead")
+
+		if TokenType == CloseParen then
+			report(currentLocation(), "Expected expression after ',' but got ')' instead")
 
 			break
 		end
 
-		table.insert(result, ParserFunctions.parseExpr())
+		table.insert(result, Parser.parseExpr())
 	end
 end
 
--- for binding `=' exp `,' exp [`,' exp] do block end |
--- for bindinglist in explist do block end |
-const function parseForImpl(): Syntax.AstStatFor | Syntax.AstStatForIn
-	const startLine, startColumn = token_start_line, token_start_col
-	nextLexeme() -- for
+-- from Parser.cpp:parseFor
+const function parseFor(): Syntax.AstStatFor | Syntax.AstStatForIn
+	const startLine, startColumn = TokenStartLine, TokenStartColumn
+
+	nextLexeme()
 
 	const varname = parseBinding()
 
-	if token_type == 61 then
-		const equalsPosition = if storeCstData then vector.create(token_start_line, token_start_col) else nil
+	if TokenType == Assign then
+		const equalsPosition = if StoreCstData then vector.create(TokenStartLine, TokenStartColumn) else nil
+
 		nextLexeme()
 
-		const from = ParserFunctions.parseExpr()
+		const from = Parser.parseExpr()
 
-		local endCommaPosition: Syntax.Position? = if storeCstData then vector.create(0, 0) else nil
-		if expectAndConsume(44, "index range") then
+		local endCommaPosition: Syntax.Position? = if StoreCstData then vector.create(0, 0) else nil
+
+		if expectAndConsume(Comma, "index range") then
 			if endCommaPosition then
-				endCommaPosition = vector.create(prev_start_line, prev_start_col)
+				endCommaPosition = vector.create(PreviousStartLine, PreviousStartColumn)
 			end
 		end
 
-		const to = ParserFunctions.parseExpr()
+		const to = Parser.parseExpr()
 
 		local stepCommaPosition: Syntax.Position? = nil
 		local step: Syntax.AstExpr? = nil
 
-		if token_type == 44 then
-			if storeCstData then
-				stepCommaPosition = vector.create(token_start_line, token_start_col)
+		if TokenType == Comma then
+			if StoreCstData then
+				stepCommaPosition = vector.create(TokenStartLine, TokenStartColumn)
 			end
+
 			nextLexeme()
-			step = ParserFunctions.parseExpr()
+			step = Parser.parseExpr()
 		end
 
-		const Do_type = token_type
+		const Do_type = TokenType
 
-		const Do_start_line, Do_start_col = token_start_line, token_start_col
-		const Do_end_line, Do_end_col = token_end_line, token_end_col
+		const Do_start_line, Do_start_col = TokenStartLine, TokenStartColumn
+		const Do_end_line, Do_end_col = TokenEndLine, TokenEndColumn
 
-		const hasDo = expectAndConsume(293, "for loop")
+		const hasDo = expectAndConsume(ReservedDo, "for loop")
 
-		const localsBegin = #localStack
-		functionStack[#functionStack].loopDepth += 1
+		const localsBegin = #LocalStack
+
+		FunctionStack[#FunctionStack].LoopDepth += 1
 
 		const var = pushLocal(varname)
 
 		const body = parseBlock()
 
-		functionStack[#functionStack].loopDepth -= 1
+		FunctionStack[#FunctionStack].LoopDepth -= 1
 		restoreLocals(localsBegin)
 
-		const end_ = vector.create(token_end_line, token_end_col)
-		const hasEnd = expectMatchEndAndConsume(296, Do_type, Do_start_line, Do_start_col)
+		const end_ = vector.create(TokenEndLine, TokenEndColumn)
+		const hasEnd = expectMatchEndAndConsume(ReservedEnd, Do_type, Do_start_line, Do_start_col)
+
 		body.hasEnd = hasEnd
 
 		const node = {
@@ -2657,45 +3023,50 @@ const function parseForImpl(): Syntax.AstStatFor | Syntax.AstStatForIn
 		return node
 	else
 		const names = { varname }
-		const varsCommaPosition: { Syntax.Position }? = if storeCstData then {} else nil
+		const varsCommaPosition: { Syntax.Position }? = if StoreCstData then {} else nil
 
-		if token_type == 44 then
-			const initialCommaPos = if storeCstData then vector.create(token_start_line, token_start_col) else nil
+		if TokenType == Comma then
+			const initialCommaPos = if StoreCstData then vector.create(TokenStartLine, TokenStartColumn) else nil
+
 			nextLexeme()
 			parseBindingList(names, false, varsCommaPosition, initialCommaPos)
 		end
 
-		const inLocation = snapshot()
-		const hasIn = expectAndConsume(301, "for loop")
+		const inLocation = currentLocation()
+		const hasIn = expectAndConsume(ReservedIn, "for loop")
 
 		const values: { Syntax.AstExpr } = {}
 
-		const valuesCommaPositions: { Syntax.Position }? = if storeCstData then {} else nil
-		parseExprListImpl(values, valuesCommaPositions)
+		const valuesCommaPositions: { Syntax.Position }? = if StoreCstData then {} else nil
 
-		const Do_type = token_type
+		parseExprList(values, valuesCommaPositions)
 
-		const Do_start_line, Do_start_col = token_start_line, token_start_col
-		const Do_end_line, Do_end_col = token_end_line, token_end_col
+		const Do_type = TokenType
 
-		const hasDo = expectAndConsume(293, "for loop")
+		const Do_start_line, Do_start_col = TokenStartLine, TokenStartColumn
+		const Do_end_line, Do_end_col = TokenEndLine, TokenEndColumn
 
-		const localsBegin = #localStack
-		functionStack[#functionStack].loopDepth += 1
+		const hasDo = expectAndConsume(ReservedDo, "for loop")
+
+		const localsBegin = #LocalStack
+
+		FunctionStack[#FunctionStack].LoopDepth += 1
 
 		const vars = {} :: { Syntax.AstLocal }
+
 		for _, binding in names do
 			table.insert(vars, pushLocal(binding))
 		end
 
 		const body = parseBlock()
 
-		functionStack[#functionStack].loopDepth -= 1
+		FunctionStack[#FunctionStack].LoopDepth -= 1
 		restoreLocals(localsBegin)
 
-		const end_ = vector.create(token_end_line, token_end_col)
+		const end_ = vector.create(TokenEndLine, TokenEndColumn)
 
-		const hasEnd = expectMatchEndAndConsume(296, Do_type, Do_start_line, Do_start_col)
+		const hasEnd = expectMatchEndAndConsume(ReservedEnd, Do_type, Do_start_line, Do_start_col)
+
 		body.hasEnd = hasEnd
 
 		const node = {
@@ -2729,16 +3100,16 @@ const function parseForImpl(): Syntax.AstStatFor | Syntax.AstStatForIn
 	end
 end
 
--- NAME
-const function parseNameExprImpl(context: string): Syntax.AstExprLocal | Syntax.AstExprGlobal | Syntax.AstExprError
+-- from Parser.cpp:parseNameExpr
+const function parseNameExpr(context: string): Syntax.AstExprLocal | Syntax.AstExprGlobal | Syntax.AstExprError
 	const name, startLine, startColumn, endLine, endColumn = parseNameScalars(context)
 
 	if not name then
 		return {
 			kind = "ExprError",
-			location = snapshot(),
+			location = currentLocation(),
 			expressions = {},
-			messageIndex = #parseErrors,
+			messageIndex = #ParseErrors,
 		}
 	end
 
@@ -2746,18 +3117,18 @@ const function parseNameExprImpl(context: string): Syntax.AstExprLocal | Syntax.
 		begin = vector.create(startLine, startColumn),
 		end_ = vector.create(endLine, endColumn),
 	}
-	const local_ = localMap[name]
+	const local_ = LocalMap[name]
 
 	if local_ then
-		if local_.functionDepth < (typeFunctionDepth or 0) then
-			return reportExprError(snapshot(), {}, "Type function cannot reference outer local '%s'", local_.name)
+		if local_.functionDepth < (TypeFunctionDepth or 0) then
+			return reportExprError(currentLocation(), {}, "Type function cannot reference outer local '%s'", local_.name)
 		end
 
 		return {
 			kind = "ExprLocal",
 			location = nameLocation,
 			["local"] = local_,
-			upvalue = local_.functionDepth ~= (#functionStack - 1),
+			upvalue = local_.functionDepth ~= (#FunctionStack - 1),
 		}
 	end
 
@@ -2768,28 +3139,30 @@ const function parseNameExprImpl(context: string): Syntax.AstExprLocal | Syntax.
 	}
 end
 
--- funcname ::= Name {`.' Name} [`:' Name]
+-- from Parser.cpp:parseFunctionName
 const function parseFunctionName(): (Syntax.AstExprIndexName, boolean, string?)
 	local hasSelf = false
-	local debugname = if token_type == 281 then token_string else nil
+	local debugname = if TokenType == Name then TokenString else nil
 
-	-- parse funcname into a chain of indexing operators
-	local expr = parseNameExprImpl("function name")
+	local expr = parseNameExpr("function name")
 
-	const oldRecursionCount = recursionCounter
+	const oldRecursionCount = RecursionCounter
 
-	while token_type == 46 do
-		const opPosition = vector.create(token_start_line, token_start_col)
+	while TokenType == Dot do
+		const opPosition = vector.create(TokenStartLine, TokenStartColumn)
+
 		nextLexeme()
 
-		local name, startLine, startColumn, endLine, endColumn = parseNameScalars("field name")
-		name = name or "%error-id%"
+		const nameParsed, startLine, startColumn, endLine, endColumn = parseNameScalars("field name")
+
+
+		const name = nameParsed or "%error-id%"
+
 		const nameLocation = {
 			begin = vector.create(startLine, startColumn),
 			end_ = vector.create(endLine, endColumn),
 		}
 
-		-- while we could concatenate the name chain, for now let's just write the short name
 		debugname = name
 
 		expr = {
@@ -2805,25 +3178,26 @@ const function parseFunctionName(): (Syntax.AstExprIndexName, boolean, string?)
 			op = 46,
 		}
 
-		-- note: while the parser isn't recursive here, we're generating recursive structures of unbounded depth
 		incrementRecursionCounter("function name")
 	end
 
-	recursionCounter = oldRecursionCount
+	RecursionCounter = oldRecursionCount
 
-	-- finish with :
-	if token_type == 58 then
-		const opPosition = vector.create(token_start_line, token_start_col)
+	if TokenType == Colon then
+		const opPosition = vector.create(TokenStartLine, TokenStartColumn)
+
 		nextLexeme()
 
-		local name, startLine, startColumn, endLine, endColumn = parseNameScalars("method name")
-		name = name or "%error-id%"
+		const nameParsed, startLine, startColumn, endLine, endColumn = parseNameScalars("method name")
+
+
+		const name = nameParsed or "%error-id%"
+
 		const nameLocation = {
 			begin = vector.create(startLine, startColumn),
 			end_ = vector.create(endLine, endColumn),
 		}
 
-		-- while we could concatenate the name chain, for now let's just write the short name
 		debugname = name
 
 		expr = {
@@ -2845,26 +3219,30 @@ const function parseFunctionName(): (Syntax.AstExprIndexName, boolean, string?)
 	return expr :: Syntax.AstExprIndexName, hasSelf, debugname
 end
 
+-- from Parser.cpp:shouldParseTypePack
 const function shouldParseTypePack()
-	const t = token_type
+	const t = TokenType
 
-	if t == 262 then
+	if t == Dot3 then
 		return true
 	end
 
-	if t == 281 and next_type == 262 then
+	if t == Name and NextType == Dot3 then
 		return true
 	end
 
 	return false
 end
 
-const function parseTypePackImpl(): Syntax.AstTypePackVariadic | Syntax.AstTypePackGeneric
-	-- Variadic: ...T
-	if token_type == 262 then
-		const startLine, startColumn = token_start_line, token_start_col
+-- from Parser.cpp:parseTypePack
+const function parseTypePack(): Syntax.AstTypePackVariadic | Syntax.AstTypePackGeneric
+	if TokenType == Dot3 then
+		const startLine, startColumn = TokenStartLine, TokenStartColumn
+
 		nextLexeme()
-		const varTy = parseTypeImpl(false)
+
+		const varTy = parseType(false)
+
 		return {
 			kind = "TypePackVariadic",
 			location = {
@@ -2873,15 +3251,12 @@ const function parseTypePackImpl(): Syntax.AstTypePackVariadic | Syntax.AstTypeP
 			},
 			variadicType = varTy,
 		}
-
-		-- Generic: a...
-	elseif token_type == 281 and next_type == 262 then
+	elseif TokenType == Name and NextType == Dot3 then
 		const name, startLine, startColumn = parseNameScalars("generic name")
-		const endStartLine, endStartColumn = token_start_line, token_start_col
-		const endLine, endColumn = token_end_line, token_end_col
+		const endStartLine, endStartColumn = TokenStartLine, TokenStartColumn
+		const endLine, endColumn = TokenEndLine, TokenEndColumn
 
-		-- This will not fail because of the lookahead guard.
-		expectAndConsume(262, "generic type pack annotation")
+		expectAndConsume(Dot3, "generic type pack annotation")
 
 		const node = {
 			kind = "TypePackGeneric",
@@ -2892,7 +3267,7 @@ const function parseTypePackImpl(): Syntax.AstTypePackVariadic | Syntax.AstTypeP
 			genericName = name :: string,
 		}
 
-		if storeCstData then
+		if StoreCstData then
 			node.cstNode = {
 				kind = "CstTypePackGeneric",
 				ellipsisPosition = vector.create(endStartLine, endStartColumn),
@@ -2902,34 +3277,34 @@ const function parseTypePackImpl(): Syntax.AstTypePackVariadic | Syntax.AstTypeP
 		return node :: Syntax.AstTypePackGeneric
 	end
 
-	-- TODO: shouldParseTypePack can be removed and parseTypePack can be called unconditionally instead
 	error("parseTypePack can't be called if shouldParseTypePack() returned false")
 end
 
-const function parseSimpleTypeOrPackImpl(): (Syntax.AstType?, Syntax.AstTypePack?)
-	const oldRec = recursionCounter
-	-- recursion counter is incremented in parseSimpleType
+-- from Parser.cpp:parseSimpleTypeOrPack
+const function parseSimpleTypeOrPack(): (Syntax.AstType?, Syntax.AstTypePack?)
+	const oldRec = RecursionCounter
 
-	const beginLine, beginColumn = token_start_line, token_start_col
+	const beginLine, beginColumn = TokenStartLine, TokenStartColumn
 
-	const type_, typePack = ParserFunctions.parseSimpleType(true, false)
+	const type_, typePack = Parser.parseSimpleType(true, false)
 
 	if typePack then
 		return nil, typePack
 	end
 
-	recursionCounter = oldRec
+	RecursionCounter = oldRec
 
-	return parseTypeSuffixImpl(type_, beginLine, beginColumn), nil
+	return parseTypeSuffix(type_, beginLine, beginColumn), nil
 end
 
-const function parseGenericTypeListImpl(
+-- from Parser.cpp:parseGenericTypeList
+const function parseGenericTypeList(
 	withDefaultValues: boolean,
 	openPosRef: { Syntax.Position }?,
 	commaPosRef: { Syntax.Position }?,
 	closePosRef: { Syntax.Position }?
 ): ({ Syntax.AstGenericType }, { Syntax.AstGenericTypePack })
-	if token_type ~= 60 then
+	if TokenType ~= Less then
 		return EmptyArray :: { Syntax.AstGenericType }, EmptyArray :: { Syntax.AstGenericTypePack }
 	end
 
@@ -2937,9 +3312,9 @@ const function parseGenericTypeListImpl(
 	const namePacks: { Syntax.AstGenericTypePack } = {}
 	const localCommaPositions: { Syntax.Position }? = if commaPosRef then {} else nil
 
-	if token_type == 60 then
-		const begin_type = token_type
-		const begin_start_line, begin_start_col = token_start_line, token_start_col
+	if TokenType == Less then
+		const begin_type = TokenType
+		const begin_start_line, begin_start_col = TokenStartLine, TokenStartColumn
 
 		if openPosRef then
 			openPosRef[1] = vector.create(begin_start_line, begin_start_col)
@@ -2951,34 +3326,41 @@ const function parseGenericTypeListImpl(
 		local seenDefault = false
 
 		while true do
-			const nameLoc = snapshot()
+			const nameLoc = currentLocation()
 			local name = parseNameScalars()
+
 			name = name or "%error-id%"
 
-			if token_type == 262 or seenPack then
+			if TokenType == Dot3 or seenPack then
 				seenPack = true
+
 				local ellipsisLine, ellipsisColumn = 0, 0
 
-				if token_type ~= 262 then
-					report(snapshot(), "Generic types come before generic type packs")
+				if TokenType ~= Dot3 then
+					report(currentLocation(), "Generic types come before generic type packs")
 				else
-					ellipsisLine, ellipsisColumn = token_start_line, token_start_col
+					ellipsisLine, ellipsisColumn = TokenStartLine, TokenStartColumn
 					nextLexeme()
 				end
 
-				if withDefaultValues and token_type == 61 then
+				if withDefaultValues and TokenType == Assign then
 					seenDefault = true
-					const equalsLine, equalsColumn = token_start_line, token_start_col
+
+					const equalsLine, equalsColumn = TokenStartLine, TokenStartColumn
+
 					nextLexeme()
 
 					local typePack: Syntax.AstTypePack? = nil
+
 					if shouldParseTypePack() then
-						typePack = parseTypePackImpl()
+						typePack = parseTypePack()
 					else
-						const type_, pack_ = parseSimpleTypeOrPackImpl()
+						const type_, pack_ = parseSimpleTypeOrPack()
+
 						if type_ then
 							report(type_.location, "Expected type pack after '=', got type")
 						end
+
 						typePack = pack_
 					end
 
@@ -2989,7 +3371,7 @@ const function parseGenericTypeListImpl(
 						defaultValue = typePack,
 					} :: Syntax.AstGenericTypePack
 
-					if storeCstData then
+					if StoreCstData then
 						node.cstNode = {
 							kind = "CstGenericTypePack",
 							ellipsisPosition = vector.create(ellipsisLine, ellipsisColumn),
@@ -3000,7 +3382,7 @@ const function parseGenericTypeListImpl(
 					table.insert(namePacks, node)
 				else
 					if seenDefault then
-						report(snapshot(), "Expected default type pack after type pack name")
+						report(currentLocation(), "Expected default type pack after type pack name")
 					end
 
 					const node = {
@@ -3010,7 +3392,7 @@ const function parseGenericTypeListImpl(
 						defaultValue = nil,
 					} :: Syntax.AstGenericTypePack
 
-					if storeCstData then
+					if StoreCstData then
 						node.cstNode = {
 							kind = "CstGenericTypePack",
 							ellipsisPosition = vector.create(ellipsisLine, ellipsisColumn),
@@ -3021,12 +3403,14 @@ const function parseGenericTypeListImpl(
 					table.insert(namePacks, node)
 				end
 			else
-				if withDefaultValues and token_type == 61 then
+				if withDefaultValues and TokenType == Assign then
 					seenDefault = true
-					const equalsLine, equalsColumn = token_start_line, token_start_col
+
+					const equalsLine, equalsColumn = TokenStartLine, TokenStartColumn
+
 					nextLexeme()
 
-					const defaultType = parseTypeImpl()
+					const defaultType = parseType()
 
 					const node = {
 						kind = "GenericType",
@@ -3035,16 +3419,17 @@ const function parseGenericTypeListImpl(
 						defaultValue = defaultType,
 					} :: Syntax.AstGenericType
 
-					if storeCstData then
+					if StoreCstData then
 						node.cstNode = {
 							kind = "CstGenericType",
 							defaultEqualsPosition = vector.create(equalsLine, equalsColumn),
 						} :: Syntax.CstGenericType
 					end
+
 					table.insert(names, node)
 				else
 					if seenDefault then
-						report(snapshot(), "Expected default type after type name")
+						report(currentLocation(), "Expected default type after type name")
 					end
 
 					const node = {
@@ -3054,24 +3439,27 @@ const function parseGenericTypeListImpl(
 						defaultValue = nil,
 					} :: Syntax.AstGenericType
 
-					if storeCstData then
+					if StoreCstData then
 						node.cstNode = {
 							kind = "CstGenericType",
 							defaultEqualsPosition = nil,
 						} :: Syntax.CstGenericType
 					end
+
 					table.insert(names, node)
 				end
 			end
 
-			if token_type == 44 then
-					if localCommaPositions then
-						table.insert(localCommaPositions, vector.create(token_start_line, token_start_col))
+			if TokenType == Comma then
+				if localCommaPositions then
+					table.insert(localCommaPositions, vector.create(TokenStartLine, TokenStartColumn))
 				end
+
 				nextLexeme()
 
-				if token_type == 62 then
-					report(snapshot(), "Expected type after ',' but got '>' instead")
+				if TokenType == Greater then
+					report(currentLocation(), "Expected type after ',' but got '>' instead")
+
 					break
 				end
 			else
@@ -3079,8 +3467,8 @@ const function parseGenericTypeListImpl(
 			end
 		end
 
-		if expectMatchAndConsume(62, begin_type, begin_start_line, begin_start_col) and closePosRef then
-			closePosRef[1] = vector.create(prev_start_line, prev_start_col)
+		if expectMatchAndConsume(Greater, begin_type, begin_start_line, begin_start_col) and closePosRef then
+			closePosRef[1] = vector.create(PreviousStartLine, PreviousStartColumn)
 		end
 	end
 
@@ -3093,27 +3481,27 @@ const function parseGenericTypeListImpl(
 	return names, namePacks
 end
 
-const function parseOptionalReturnTypeImpl(returnSpecifierPosRef: { Syntax.Position }?): Syntax.AstTypePack?
-	if token_type == 58 or token_type == 263 then
-		if token_type == 263 then
-			report(snapshot(), "Function return type annotations are written after ':' instead of '->'")
+-- from Parser.cpp:parseOptionalReturnType
+const function parseOptionalReturnType(returnSpecifierPosRef: { Syntax.Position }?): Syntax.AstTypePack?
+	if TokenType == Colon or TokenType == SkinnyArrow then
+		if TokenType == SkinnyArrow then
+			report(currentLocation(), "Function return type annotations are written after ':' instead of '->'")
 		end
 
 		if returnSpecifierPosRef then
-			returnSpecifierPosRef[1] = vector.create(token_start_line, token_start_col)
+			returnSpecifierPosRef[1] = vector.create(TokenStartLine, TokenStartColumn)
 		end
 
 		nextLexeme()
 
-		const oldRecursion = recursionCounter
-		const res = ParserFunctions.parseReturnType()
-		recursionCounter = oldRecursion
+		const oldRecursion = RecursionCounter
+		const res = Parser.parseReturnType()
 
-		-- At this point, if we find a , character, it indicates that there are multiple return types
-		-- in this type annotation, but the list wasn't wrapped in parentheses.
-		if token_type == 44 then
+		RecursionCounter = oldRecursion
+
+		if TokenType == Comma then
 			report(
-				snapshot(),
+				currentLocation(),
 				"Expected a statement, got ','; did you forget to wrap the list of return types in parentheses?"
 			)
 			nextLexeme()
@@ -3125,8 +3513,10 @@ const function parseOptionalReturnTypeImpl(returnSpecifierPosRef: { Syntax.Posit
 	return nil
 end
 
-const function prepareFunctionArgumentsImpl(start: Syntax.Location, hasself: boolean, args: { Syntax.Binding }): (Syntax.AstLocal?, { Syntax.AstLocal })
+-- from Parser.cpp:parseFunctionBody
+const function prepareFunctionArguments(start: Syntax.Location, hasself: boolean, args: { Syntax.Binding }): (Syntax.AstLocal?, { Syntax.AstLocal })
 	local selfLocal: Syntax.AstLocal? = nil
+
 	if hasself then
 		selfLocal = pushLocal({
 			name = { value = "self" },
@@ -3141,6 +3531,7 @@ const function prepareFunctionArgumentsImpl(start: Syntax.Location, hasself: boo
 	end
 
 	const vars: { Syntax.AstLocal } = {}
+
 	for _, arg in args do
 		table.insert(vars, pushLocal(arg))
 	end
@@ -3148,9 +3539,8 @@ const function prepareFunctionArgumentsImpl(start: Syntax.Location, hasself: boo
 	return selfLocal, vars
 end
 
--- funcbody ::= `(' [parlist] `)' [`:' ReturnType] block end
--- parlist ::= bindinglist [`,' `...'] | `...'
-const function parseFunctionBodyImpl(
+-- from Parser.cpp:parseFunctionBody
+const function parseFunctionBody(
 	hasself: boolean,
 	matchFunctionType: number,
 	matchFunctionLine: number,
@@ -3169,12 +3559,14 @@ const function parseFunctionBodyImpl(
 		end_ = vector.create(matchFunctionEndLine, matchFunctionEndColumn),
 	}
 	local start = matchFunctionLocation
+
 	if #attributes > 0 then
 		start = attributes[1].location
 	end
 
 	local cstNode: Syntax.CstExprFunction? = nil
-	if storeCstData then
+
+	if StoreCstData then
 		cstNode = {
 			kind = "CstExprFunction",
 			attrLists = cstAttrLists or {},
@@ -3193,40 +3585,32 @@ const function parseFunctionBodyImpl(
 	const genCommaPosRef = cstNode and cstNode.genericsCommaPositions or nil
 	const closeGenPosRef = cstNode and { cstNode.closeGenericsPosition } or nil
 
-	const generics, genericPacks = parseGenericTypeListImpl(false, openGenPosRef, genCommaPosRef, closeGenPosRef)
+	const generics, genericPacks = parseGenericTypeList(false, openGenPosRef, genCommaPosRef, closeGenPosRef)
 
 	if cstNode and openGenPosRef then
 		cstNode.openGenericsPosition = openGenPosRef[1]
 	end
+
 	if cstNode and closeGenPosRef then
 		cstNode.closeGenericsPosition = closeGenPosRef[1]
 	end
 
-	const Paren_type = token_type
-	const Paren_line = token_start_line
-	const Paren_col = token_start_col
+	const Paren_type = TokenType
+	const Paren_line = TokenStartLine
+	const Paren_col = TokenStartColumn
 
-	expectAndConsume(40, "function")
+	expectAndConsume(OpenParen, "function")
 
-	-- NOTE: This was added in conjunction with passing `searchForMissing` to
-	-- `expectMatchAndConsume` inside `parseTableType` so that the behavior of
-	-- parsing code like below (note the missing `}`):
-
-	-- function (t: { a: number  ) end
-
-	-- ... will still parse as (roughly):
-
-	-- function (t: { a: number }) end
-
-	matchRecovery[41] += 1
+	MatchRecoveryStopOnToken[CloseParen] += 1
 
 	local args = EmptyArray :: { Syntax.Binding }
 	local vararg = false
 	local varargLocation: Syntax.Location? = nil
 	local varargAnnotation: Syntax.AstTypePack? = nil
 
-	if token_type ~= 41 then
+	if TokenType ~= CloseParen then
 		args = {}
+
 		const vaAnnotPosRef = cstNode and { cstNode.varargAnnotationColonPosition :: Syntax.Position? } or nil
 
 		vararg, varargLocation, varargAnnotation =
@@ -3238,25 +3622,29 @@ const function parseFunctionBodyImpl(
 	end
 
 	local argLocation: Syntax.Location? = nil
-	if Paren_type == 40 and token_type == 41 then
+
+	if Paren_type == 40 and TokenType == CloseParen then
 		argLocation = {
 			begin = vector.create(Paren_line, Paren_col),
-			end_ = vector.create(token_end_line, token_end_col),
+			end_ = vector.create(TokenEndLine, TokenEndColumn),
 		}
 	end
 
-	expectMatchAndConsume(41, Paren_type, Paren_line, Paren_col, true)
-	matchRecovery[41] -= 1
+	expectMatchAndConsume(CloseParen, Paren_type, Paren_line, Paren_col, true)
+	MatchRecoveryStopOnToken[CloseParen] -= 1
 
 	const retSpecPosRef = cstNode and { cstNode.returnSpecifierPosition } or nil
-	const typelist = parseOptionalReturnTypeImpl(retSpecPosRef)
+	const typelist = parseOptionalReturnType(retSpecPosRef)
+
 	if cstNode and retSpecPosRef then
 		cstNode.returnSpecifierPosition = retSpecPosRef[1]
 	end
 
 	local funLocal: Syntax.AstLocal? = nil
+
 	if localName then
 		const bindingLocation = localNameLocation or start
+
 		funLocal = pushLocal({
 			name = { value = localName },
 			location = bindingLocation,
@@ -3266,26 +3654,28 @@ const function parseFunctionBodyImpl(
 		} :: Syntax.Binding)
 	end
 
-	const localsBegin = #localStack
+	const localsBegin = #LocalStack
 
-	const fun = { vararg = vararg, loopDepth = 0 } :: Syntax.FunctionState
-	table.insert(functionStack, fun)
+	const fun = { Vararg = vararg, LoopDepth = 0 } :: Syntax.FunctionState
 
-	const selfLocal, vars = prepareFunctionArgumentsImpl(start, hasself, args)
+	table.insert(FunctionStack, fun)
+
+	const selfLocal, vars = prepareFunctionArguments(start, hasself, args)
 
 	const body = parseBlock()
 
-	table.remove(functionStack)
+	table.remove(FunctionStack)
 
 	restoreLocals(localsBegin)
 
-	const endPosition = vector.create(token_end_line, token_end_col)
+	const endPosition = vector.create(TokenEndLine, TokenEndColumn)
 	const hasEnd = expectMatchEndAndConsume(
-		296,
+		ReservedEnd,
 		matchFunctionType,
 		matchFunctionLine,
 		matchFunctionColumn
 	)
+
 	body.hasEnd = hasEnd
 
 	const node = {
@@ -3299,14 +3689,14 @@ const function parseFunctionBodyImpl(
 		vararg = vararg,
 		varargLocation = varargLocation,
 		body = body,
-		functionDepth = #functionStack,
+		functionDepth = #FunctionStack,
 		debugname = debugname,
 		returnAnnotation = typelist,
 		varargAnnotation = varargAnnotation,
 		argLocation = argLocation,
 	} :: Syntax.AstExprFunction
 
-	if storeCstData and cstNode then
+	if StoreCstData and cstNode then
 		cstNode.argsAnnotationColonPositions = extractAnnotationColonPositions(args)
 		node.cstNode = cstNode
 	end
@@ -3314,35 +3704,28 @@ const function parseFunctionBodyImpl(
 	return node, funLocal
 end
 
--- function funcname funcbody
-const function parseFunctionStatImpl(
+-- from Parser.cpp:parseFunctionStat
+const function parseFunctionStat(
 	attributes: Syntax.Attrs,
 	attributeStartLocation: Syntax.Location?,
 	cstAttrLists: { Syntax.CstAttrList }?
 ): Syntax.AstStatFunction
-	local startPosition = vector.create(token_start_line, token_start_col)
-	if attributeStartLocation ~= nil then
-		startPosition = attributeStartLocation.begin
-	elseif #attributes > 0 then
-		startPosition = attributes[1].location.begin
-	end
+	const startPosition = if attributeStartLocation
+		then attributeStartLocation.begin
+		else vector.create(TokenStartLine, TokenStartColumn)
 
-	const matchFunctionType = token_type
-	const matchFunctionLine, matchFunctionColumn = token_start_line, token_start_col
-	const matchFunctionEndLine, matchFunctionEndColumn = token_end_line, token_end_col
+	const matchFunctionType = TokenType
+	const matchFunctionLine, matchFunctionColumn = TokenStartLine, TokenStartColumn
+	const matchFunctionEndLine, matchFunctionEndColumn = TokenEndLine, TokenEndColumn
+
 	nextLexeme()
 
-	local expr: Syntax.AstExpr, hasSelf, debugname = parseFunctionName()
+	const parsedExpr, hasSelf, debugname = parseFunctionName()
+	const expr: Syntax.AstExpr = if isExprLValue(parsedExpr) then parsedExpr else reportLValueError(parsedExpr)
 
-	if not isExprLValue(expr) then
-		expr = if Flags.LuauExportValueSyntax
-			then reportLValueError(expr)
-			else reportExprError(expr.location, { expr }, "Assigned expression must be a variable or a field")
-	end
+	MatchRecoveryStopOnToken[ReservedEnd] += 1
 
-	matchRecovery[296] += 1
-
-	const body = parseFunctionBodyImpl(
+	const body = parseFunctionBody(
 		hasSelf,
 		matchFunctionType,
 		matchFunctionLine,
@@ -3357,7 +3740,7 @@ const function parseFunctionStatImpl(
 		false
 	)
 
-	matchRecovery[296] -= 1
+	MatchRecoveryStopOnToken[ReservedEnd] -= 1
 
 	const node = {
 		kind = "StatFunction",
@@ -3369,7 +3752,7 @@ const function parseFunctionStatImpl(
 		func = body,
 	} :: Syntax.AstStatFunction
 
-	if storeCstData then
+	if StoreCstData then
 		node.cstNode = {
 			kind = "CstStatFunction",
 			attrLists = cstAttrLists or {},
@@ -3380,13 +3763,13 @@ const function parseFunctionStatImpl(
 	return node
 end
 
+-- from Parser.cpp:validateAttribute
 const function validateAttribute(
 	loc: Syntax.Location,
 	attributeName: string,
 	attributes: Syntax.Attrs,
 	args: { Syntax.AstExpr }
 )
-	-- check if the attribute name is valid
 	const entry = kAttributeEntries[attributeName]
 	local type_: string? = nil
 	local argsValidator: ((Syntax.Location, { Syntax.AstExpr }) -> { Syntax.ParseError })? = nil
@@ -3394,7 +3777,7 @@ const function validateAttribute(
 	if entry then
 		type_ = entry.type
 		argsValidator = entry.argsValidator
-	elseif Flags.DebugLuauNoInline and kDebugAttributeEntries[attributeName] then
+	elseif kDebugAttributeEntries[attributeName] then
 		type_ = kDebugAttributeEntries[attributeName].type
 	else
 		if #attributeName == 0 then
@@ -3405,7 +3788,6 @@ const function validateAttribute(
 	end
 
 	if type_ then
-		-- check that attribute is not duplicated
 		for _, attr in attributes do
 			if attr.type == type_ then
 				report(loc, "Cannot duplicate attribute '@%s'", attributeName)
@@ -3415,6 +3797,7 @@ const function validateAttribute(
 		if argsValidator then
 			const validator = argsValidator :: (Syntax.Location, { Syntax.AstExpr }) -> { Syntax.ParseError }
 			const errors = validator(loc, args)
+
 			for _, err in errors do
 				report(err.location, "%s", err.message)
 			end
@@ -3424,60 +3807,62 @@ const function validateAttribute(
 	return type_
 end
 
+-- from Parser.cpp:tableSeparator
 const function tableSeparator(): number?
-	if token_type == 44 then
+	if TokenType == Comma then
 		return 0
-	elseif token_type == 59 then
+	elseif TokenType == Semicolon then
 		return 1
 	else
 		return nil
 	end
 end
 
+-- from Parser.cpp:parseTableConstructor
 const function cstSeparatorPosition(separator: number?): Syntax.Position
-	return if separator == nil then vector.create(0, 0) else vector.create(token_start_line, token_start_col)
+	return if separator == nil then vector.create(0, 0) else vector.create(TokenStartLine, TokenStartColumn)
 end
 
--- tableconstructor ::= `{' [fieldlist] `}'
--- fieldlist ::= field {fieldsep field} [fieldsep]
--- field ::= `[' exp `]' `=' exp | Name `=' exp | exp
--- fieldsep ::= `,' | `;'
-const function parseTableConstructorImpl(): Syntax.AstExprTable
+-- from Parser.cpp:parseTableConstructor
+const function parseTableConstructor(): Syntax.AstExprTable
 	const items = {} :: { Syntax.AstExprTableItem }
-	const cstItems: { Syntax.CstExprTableItem }? = if storeCstData then {} else nil
+	const cstItems: { Syntax.CstExprTableItem }? = if StoreCstData then {} else nil
 
-	const startLine, startColumn = token_start_line, token_start_col
+	const startLine, startColumn = TokenStartLine, TokenStartColumn
 
-	const brace_type, brace_line, brace_col = token_type, token_start_line, token_start_col
-	expectAndConsume(123, "table literal")
+	const brace_type, brace_line, brace_col = TokenType, TokenStartLine, TokenStartColumn
 
-	while token_type ~= 125 do
+	expectAndConsume(OpenBrace, "table literal")
+
+	while TokenType ~= CloseBrace do
 		local indexerOpenPos: Syntax.Position? = nil
 		local indexerClosePos: Syntax.Position? = nil
 		local equalsPos: Syntax.Position? = nil
 
-		if token_type == 91 then
+		if TokenType == OpenBracket then
 			if cstItems then
-				indexerOpenPos = vector.create(token_start_line, token_start_col)
+				indexerOpenPos = vector.create(TokenStartLine, TokenStartColumn)
 			end
-			const bracket_type, bracket_line, bracket_col = token_type, token_start_line, token_start_col
+
+			const bracket_type, bracket_line, bracket_col = TokenType, TokenStartLine, TokenStartColumn
+
 			nextLexeme()
 
-			const key = ParserFunctions.parseExpr()
+			const key = Parser.parseExpr()
 
-			if expectMatchAndConsume(93, bracket_type, bracket_line, bracket_col) then
+			if expectMatchAndConsume(CloseBracket, bracket_type, bracket_line, bracket_col) then
 				if cstItems then
-					indexerClosePos = vector.create(prev_start_line, prev_start_col)
+					indexerClosePos = vector.create(PreviousStartLine, PreviousStartColumn)
 				end
 			end
 
-			if expectAndConsume(61, "table field") then
+			if expectAndConsume(Assign, "table field") then
 				if cstItems then
-					equalsPos = vector.create(prev_start_line, prev_start_col)
+					equalsPos = vector.create(PreviousStartLine, PreviousStartColumn)
 				end
 			end
 
-			const value = ParserFunctions.parseExpr()
+			const value = Parser.parseExpr()
 
 			table.insert(
 				items,
@@ -3490,6 +3875,7 @@ const function parseTableConstructorImpl(): Syntax.AstExprTable
 
 			if cstItems then
 				const separator = tableSeparator()
+
 				table.insert(
 					cstItems,
 					{
@@ -3502,14 +3888,14 @@ const function parseTableConstructorImpl(): Syntax.AstExprTable
 					} :: Syntax.CstExprTableItem
 				)
 			end
-		elseif token_type == 281 and next_type == 61 then
+		elseif TokenType == Name and NextType == Assign then
 			const name, nameStartLine, nameStartColumn, nameEndLine, nameEndColumn =
 				parseNameScalars("table field")
 			const fieldName = name :: string
 
-			if expectAndConsume(61, "table field") then
+			if expectAndConsume(Assign, "table field") then
 				if cstItems then
-					equalsPos = vector.create(prev_start_line, prev_start_col)
+					equalsPos = vector.create(PreviousStartLine, PreviousStartColumn)
 				end
 			end
 
@@ -3523,7 +3909,7 @@ const function parseTableConstructorImpl(): Syntax.AstExprTable
 				quoteStyle = QuoteStyle.Unquoted,
 			}
 
-			const value = ParserFunctions.parseExpr()
+			const value = Parser.parseExpr()
 
 			if value.kind == "ExprFunction" then
 				value.debugname = fieldName
@@ -3540,6 +3926,7 @@ const function parseTableConstructorImpl(): Syntax.AstExprTable
 
 			if cstItems then
 				const separator = tableSeparator()
+
 				table.insert(
 					cstItems,
 					{
@@ -3551,7 +3938,8 @@ const function parseTableConstructorImpl(): Syntax.AstExprTable
 				)
 			end
 		else
-			const expr = ParserFunctions.parseExpr()
+			const expr = Parser.parseExpr()
+
 			table.insert(
 				items,
 				{
@@ -3562,6 +3950,7 @@ const function parseTableConstructorImpl(): Syntax.AstExprTable
 
 			if cstItems then
 				const separator = tableSeparator()
+
 				table.insert(
 					cstItems,
 					{
@@ -3573,18 +3962,19 @@ const function parseTableConstructorImpl(): Syntax.AstExprTable
 			end
 		end
 
-		if token_type == 44 or token_type == 59 then
+		if TokenType == Comma or TokenType == Semicolon then
 			nextLexeme()
-		elseif token_type == 91 or token_type == 281 then
-			report(snapshot(), "Expected ',' after table constructor element")
-		elseif token_type ~= 125 then
+		elseif TokenType == OpenBracket or TokenType == Name then
+			report(currentLocation(), "Expected ',' after table constructor element")
+		elseif TokenType ~= CloseBrace then
 			break
 		end
 	end
 
-	local endLine, endColumn = token_end_line, token_end_col
-	if not expectMatchAndConsume(125, brace_type, brace_line, brace_col) then
-		endLine, endColumn = prev_end_line, prev_end_col
+	local endLine, endColumn = TokenEndLine, TokenEndColumn
+
+	if not expectMatchAndConsume(CloseBrace, brace_type, brace_line, brace_col) then
+		endLine, endColumn = PreviousEndLine, PreviousEndColumn
 	end
 
 	const node = {
@@ -3606,69 +3996,70 @@ const function parseTableConstructorImpl(): Syntax.AstExprTable
 	return node
 end
 
+-- from Parser.cpp:extractStringDetails
 const function extractStringDetails()
 	local style = 0
 	local depth = 0
 
-	if token_type == 279 then
-		style = token_aux == 0 and CstQuotes.QuotedSingle or CstQuotes.QuotedDouble
-	elseif token_type == 269 then
+	if TokenType == QuotedString then
+		style = TokenAux == 0 and CstQuotes.QuotedSingle or CstQuotes.QuotedDouble
+	elseif TokenType == InterpStringSimple then
 		style = CstQuotes.QuotedInterp
-	elseif token_type == 278 then
+	elseif TokenType == RawString then
 		style = CstQuotes.QuotedRaw
-		depth = token_aux or 0
+		depth = TokenAux or 0
 	end
 
 	return style, depth
 end
 
-const function parseCharArrayImpl(): string?
-	const t = token_type
-	local data = token_string or ""
+-- from Parser.cpp:parseCharArray
+const function parseCharArray(): string?
+	const t = TokenType
+	local data = TokenString or ""
 
-	if t == 279 or t == 269 then
+	if t == QuotedString or t == InterpStringSimple then
 		const ok, fixed = fixupQuotedString(data)
+
 		if not ok then
 			nextLexeme()
+
 			return nil
 		end
+
 		data = fixed :: string
 	else
 		data = fixupMultilineString(data)
 	end
 
 	nextLexeme()
+
 	return data
 end
 
-const function parseStringImpl(): Syntax.AstExprConstantString | Syntax.AstExprError
-	const location = snapshot()
+-- from Parser.cpp:parseString
+const function parseString(): Syntax.AstExprConstantString | Syntax.AstExprError
+	const location = currentLocation()
 	local quoteStyle = QuoteStyle.QuotedSimple
 
-	if token_type == 279 then
-		if token_aux == 0 then
-			quoteStyle = QuoteStyle.QuotedSingle
-		else
-			quoteStyle = QuoteStyle.QuotedSimple
-		end
-	elseif token_type == 269 then
-		quoteStyle = QuoteStyle.QuotedSimple
-	elseif token_type == 278 then
+	if TokenType == RawString then
 		quoteStyle = QuoteStyle.QuotedRaw
 	end
 
 	local fullStyle = 0
 	local blockDepth = 0
-	if storeCstData then
+
+	if StoreCstData then
 		fullStyle, blockDepth = extractStringDetails()
 	end
 
 	local originalString: string? = nil
-	if storeCstData then
-		originalString = token_string
+
+	if StoreCstData then
+		originalString = TokenString
 	end
 
-	const value = parseCharArrayImpl()
+	const value = parseCharArray()
 
 	if value then
 		const node = {
@@ -3678,7 +4069,7 @@ const function parseStringImpl(): Syntax.AstExprConstantString | Syntax.AstExprE
 			quoteStyle = quoteStyle,
 		} :: Syntax.AstExprConstantString
 
-		if storeCstData then
+		if StoreCstData then
 			node.cstNode = {
 				kind = "CstExprConstantString",
 				sourceString = originalString,
@@ -3693,28 +4084,29 @@ const function parseStringImpl(): Syntax.AstExprConstantString | Syntax.AstExprE
 	end
 end
 
-const function parseCallListImpl(commaPositions: { Syntax.Position }?): (
+-- from Parser.cpp:parseCallList
+const function parseCallList(commaPositions: { Syntax.Position }?): (
 	{ Syntax.AstExpr },
-	Syntax.Location,
 	Syntax.Location,
 	Syntax.Position?
 )
-	if token_type == 40 then
-		const argStart = vector.create(token_end_line, token_end_col)
-		const paren_type, paren_line, paren_col = token_type, token_start_line, token_start_col
+	if TokenType == OpenParen then
+		const argStart = vector.create(TokenEndLine, TokenEndColumn)
+		const paren_type, paren_line, paren_col = TokenType, TokenStartLine, TokenStartColumn
 
 		nextLexeme()
 
 		const args: { Syntax.AstExpr } = {}
 
-		if token_type ~= 41 then
-			parseExprListImpl(args, commaPositions)
+		if TokenType ~= CloseParen then
+			parseExprList(args, commaPositions)
 		end
 
-		const endStartLine, endStartColumn = token_start_line, token_start_col
-		const endLine, endColumn = token_end_line, token_end_col
+		const endStartLine, endStartColumn = TokenStartLine, TokenStartColumn
+		const endLine, endColumn = TokenEndLine, TokenEndColumn
 		local closeParenPosition: Syntax.Position? = nil
-		if expectMatchAndConsume(41, paren_type, paren_line, paren_col) then
+
+		if expectMatchAndConsume(CloseParen, paren_type, paren_line, paren_col) then
 			if commaPositions then
 				closeParenPosition = vector.create(endStartLine, endStartColumn)
 			end
@@ -3725,36 +4117,34 @@ const function parseCallListImpl(commaPositions: { Syntax.Position }?): (
 				begin = argStart,
 				end_ = vector.create(endLine, endColumn),
 			},
-			{
-				begin = vector.create(paren_line, paren_col),
-				end_ = vector.create(prev_start_line, prev_start_col),
-			},
 			closeParenPosition
-	elseif token_type == 123 then
-		const argStart = vector.create(token_end_line, token_end_col)
-		const expr = parseTableConstructorImpl()
+	elseif TokenType == OpenBrace then
+		const argStart = vector.create(TokenEndLine, TokenEndColumn)
+		const expr = parseTableConstructor()
 
 		return { expr } :: { Syntax.AstExpr },
 			{
 				begin = argStart,
-				end_ = vector.create(prev_end_line, prev_end_col),
+				end_ = vector.create(PreviousEndLine, PreviousEndColumn),
 			},
-			expr.location,
 			nil
 	else
-		const argLoc = snapshot()
-		const expr = parseStringImpl()
-		return { expr } :: { Syntax.AstExpr }, argLoc, expr.location, nil
+		const argLoc = currentLocation()
+		const expr = parseString()
+
+		return { expr } :: { Syntax.AstExpr }, argLoc, nil
 	end
 end
 
--- attribute ::= '@' NAME
-const function parseAttribute(attributes: Syntax.Attrs): (Syntax.Location, Syntax.CstAttrList?)
-	if token_type == 284 then
-		const loc = snapshot()
-		const name = token_string or ""
+-- from Parser.cpp:parseAttribute
+const function parseAttribute(attributes: Syntax.Attrs): Syntax.CstAttrList?
+	if TokenType == Attribute then
+		const loc = currentLocation()
+		const name = TokenString or ""
 		const type_ = validateAttribute(loc, name, attributes, EmptyArray :: { Syntax.AstExpr })
+
 		nextLexeme()
+
 		const attr = {
 			kind = "Attr",
 			location = loc,
@@ -3763,7 +4153,7 @@ const function parseAttribute(attributes: Syntax.Attrs): (Syntax.Location, Synta
 			name = name,
 		} :: Syntax.AstAttr
 
-		if storeCstData then
+		if StoreCstData then
 			attr.cstNode = {
 				kind = "CstAttr",
 				hasAt = true,
@@ -3772,22 +4162,21 @@ const function parseAttribute(attributes: Syntax.Attrs): (Syntax.Location, Synta
 
 		table.insert(attributes, attr)
 
-		return loc, nil
+		return nil
 	else
-		const open_type = token_type
-		const open_start_line, open_start_col = token_start_line, token_start_col
-		const openLocation = {
-			begin = vector.create(open_start_line, open_start_col),
-			end_ = vector.create(open_start_line, open_start_col),
-		}
-		const commaPositions: { Syntax.Position }? = if storeCstData then {} else nil
+		const open_type = TokenType
+		const open_start_line, open_start_col = TokenStartLine, TokenStartColumn
+		const commaPositions: { Syntax.Position }? = if StoreCstData then {} else nil
 
 		nextLexeme()
-		if token_type ~= 93 then
+
+		if TokenType ~= CloseBracket then
 			while true do
-				local attrName, nameStartLine, nameStartColumn, nameEndLine, nameEndColumn =
+				const attrNameParsed, nameStartLine, nameStartColumn, nameEndLine, nameEndColumn =
 					parseNameScalars("attribute name")
-				attrName = attrName or "%error-id%"
+
+				const attrName = attrNameParsed or "%error-id%"
+
 				const nameLoc = {
 					begin = vector.create(nameStartLine, nameStartColumn),
 					end_ = vector.create(nameEndLine, nameEndColumn),
@@ -3797,20 +4186,22 @@ const function parseAttribute(attributes: Syntax.Attrs): (Syntax.Location, Synta
 				local hasArgs = false
 				local openParenLine, openParenColumn = 0, 0
 				local closeParenLine, closeParenColumn = 0, 0
-				const argsCommaPositions: { Syntax.Position }? = if storeCstData then {} else nil
+				const argsCommaPositions: { Syntax.Position }? = if StoreCstData then {} else nil
 
-				if token_type == 278 or token_type == 279 or token_type == 123 or token_type == 40 then
-					const argOpenType = token_type
-					if argOpenType == 40 then
-						openParenLine, openParenColumn = token_start_line, token_start_col
+				if TokenType == RawString or TokenType == QuotedString or TokenType == OpenBrace or TokenType == OpenParen then
+					const argOpenType = TokenType
+
+					if argOpenType == OpenParen then
+						openParenLine, openParenColumn = TokenStartLine, TokenStartColumn
 					end
 
-					const args_, argsLoc_, _, parsedCloseParenPosition =
-						parseCallListImpl(argsCommaPositions)
+					const args_, argsLoc_, parsedCloseParenPosition = parseCallList(argsCommaPositions)
+
 					args = args_
 					argsLocation = argsLoc_
 					hasArgs = true
-					if argOpenType == 40 and parsedCloseParenPosition then
+
+					if argOpenType == OpenParen and parsedCloseParenPosition then
 						closeParenLine = parsedCloseParenPosition.x
 						closeParenColumn = parsedCloseParenPosition.y
 					end
@@ -3824,6 +4215,7 @@ const function parseAttribute(attributes: Syntax.Attrs): (Syntax.Location, Synta
 
 				const type_ = validateAttribute(nameLoc, attrName, attributes, args)
 				local attrLocation = nameLoc
+
 				if hasArgs then
 					attrLocation = {
 						begin = nameLoc.begin,
@@ -3839,7 +4231,7 @@ const function parseAttribute(attributes: Syntax.Attrs): (Syntax.Location, Synta
 					name = attrName,
 				} :: Syntax.AstAttr
 
-				if storeCstData then
+				if StoreCstData then
 					attr.cstNode = if hasArgs
 						then {
 							kind = "CstParametrizedAttr",
@@ -3855,10 +4247,11 @@ const function parseAttribute(attributes: Syntax.Attrs): (Syntax.Location, Synta
 
 				table.insert(attributes, attr)
 
-				if token_type == 44 then
+				if TokenType == Comma then
 					if commaPositions then
-						table.insert(commaPositions, vector.create(token_start_line, token_start_col))
+						table.insert(commaPositions, vector.create(TokenStartLine, TokenStartColumn))
 					end
+
 					nextLexeme()
 				else
 					break
@@ -3867,7 +4260,7 @@ const function parseAttribute(attributes: Syntax.Attrs): (Syntax.Location, Synta
 		else
 			const errorLocation = {
 				begin = vector.create(open_start_line, open_start_col),
-				end_ = vector.create(token_end_line, token_end_col),
+				end_ = vector.create(TokenEndLine, TokenEndColumn),
 			}
 
 			report(errorLocation, "Attribute list cannot be empty")
@@ -3880,7 +4273,7 @@ const function parseAttribute(attributes: Syntax.Attrs): (Syntax.Location, Synta
 				name = "%error-id%",
 			} :: Syntax.AstAttr
 
-			if storeCstData then
+			if StoreCstData then
 				attr.cstNode = {
 					kind = "CstAttr",
 					hasAt = false,
@@ -3890,45 +4283,69 @@ const function parseAttribute(attributes: Syntax.Attrs): (Syntax.Location, Synta
 			table.insert(attributes, attr)
 		end
 
-		const closeBracketLine = if token_type == 93 then token_start_line else 0
-		const closeBracketColumn = if token_type == 93 then token_start_col else 0
-		expectMatchAndConsume(93, open_type, open_start_line, open_start_col)
+		const closeBracketLine = if TokenType == CloseBracket then TokenStartLine else 0
+		const closeBracketColumn = if TokenType == CloseBracket then TokenStartColumn else 0
 
-		const cstList: Syntax.CstAttrList? = if storeCstData
+		expectMatchAndConsume(CloseBracket, open_type, open_start_line, open_start_col)
+
+		const cstList: Syntax.CstAttrList? = if StoreCstData
 			then {
 				kind = "CstAttrList",
-				atBracketPosition = openLocation.begin,
+				atBracketPosition = vector.create(open_start_line, open_start_col),
 				closeBracketPosition = vector.create(closeBracketLine, closeBracketColumn),
 				commaPositions = commaPositions :: { Syntax.Position },
 			}
 			else nil
 
-		return openLocation, cstList
+		return cstList
 	end
 end
 
--- attributes ::= {attribute}
-const function parseAttributes(): (Syntax.Attrs, Syntax.Location?, { Syntax.CstAttrList }?)
-	const attributes: Syntax.Attrs = {}
-	local startLocation: Syntax.Location? = nil
-	const cstAttrLists: { Syntax.CstAttrList }? = if storeCstData then {} else nil
+-- from Parser.cpp:getAttributeStartLocation
+const function getAttributeStartLocation(
+	attributes: Syntax.Attrs,
+	cstAttrLists: { Syntax.CstAttrList }?
+): Syntax.Location
+	const firstAttrLocation = attributes[1].location
 
-	while token_type == 284 or token_type == 285 do
-		const attributeStart, cstAttrList = parseAttribute(attributes)
-		if startLocation == nil then
-			startLocation = attributeStart
+	if cstAttrLists and #cstAttrLists > 0 then
+		const atBracketPosition = cstAttrLists[1].atBracketPosition
+		const firstBegin = firstAttrLocation.begin
+
+		if
+			firstBegin.x < atBracketPosition.x
+			or (firstBegin.x == atBracketPosition.x and firstBegin.y < atBracketPosition.y)
+		then
+			return firstAttrLocation
 		end
+
+		return { begin = atBracketPosition, end_ = atBracketPosition }
+	end
+
+	return firstAttrLocation
+end
+
+-- from Parser.cpp:parseAttributes
+const function parseAttributes(): (Syntax.Attrs, Syntax.Location, { Syntax.CstAttrList }?)
+	const attributes: Syntax.Attrs = {}
+	const cstAttrLists: { Syntax.CstAttrList }? = if StoreCstData then {} else nil
+
+	while TokenType == Attribute or TokenType == AttributeOpen do
+		const cstAttrList = parseAttribute(attributes)
+
 		if cstAttrLists and cstAttrList then
 			table.insert(cstAttrLists, cstAttrList)
 		end
 	end
 
-	return attributes, startLocation, cstAttrLists
+	return attributes, getAttributeStartLocation(attributes, cstAttrLists), cstAttrLists
 end
 
+-- from Parser.cpp:isEnoughValues
 const function isEnoughValues(values: { Syntax.AstExpr }, expected: number): boolean
 	if #values > 0 then
 		const last = values[#values]
+
 		if last.kind == "ExprCall" or last.kind == "ExprVarargs" then
 			return true
 		end
@@ -3937,41 +4354,410 @@ const function isEnoughValues(values: { Syntax.AstExpr }, expected: number): boo
 	return #values == expected
 end
 
-const function parseLocalImpl(
+-- from Parser.cpp:parseIndexName
+const function parseIndexName(context: string?, prev: Syntax.Position): (string?, number, number, number, number)
+	if TokenType == Name then
+		return parseNameScalars(context)
+	end
+
+	reportNameError(context)
+
+	if TokenType >= ReservedAnd and TokenType < ReservedLimit and TokenStartLine == prev.x then
+		const name = ReversedKeywords[TokenType]
+		const startLine, startColumn = TokenStartLine, TokenStartColumn
+		const endLine, endColumn = TokenEndLine, TokenEndColumn
+
+		nextLexeme()
+
+		return name, startLine, startColumn, endLine, endColumn
+	end
+
+	return "%error-id%", TokenStartLine, TokenStartColumn, TokenStartLine, TokenStartColumn
+end
+
+-- from Parser.cpp:parseClassRefExpr
+const function parseClassRefExpr(): Syntax.AstExpr
+	const start = currentLocation().begin
+	const name = parseNameExpr("class reference expression")
+
+	if TokenType == Dot then
+		nextLexeme()
+
+		const index, indexStartLine, indexStartColumn, indexEndLine, indexEndColumn =
+			parseIndexName("class reference expression", vector.create(TokenStartLine, TokenStartColumn))
+		const opPosition = vector.create(TokenStartLine, TokenStartColumn)
+		const indexName = index or "%error-id%"
+
+		return {
+			kind = "ExprIndexName",
+			location = {
+				begin = start,
+				end_ = vector.create(indexEndLine, indexEndColumn),
+			},
+			expr = name,
+			index = indexName,
+			indexLocation = {
+				begin = vector.create(indexStartLine, indexStartColumn),
+				end_ = vector.create(indexEndLine, indexEndColumn),
+			},
+			opPosition = opPosition,
+			op = 46,
+			privateAccess = InClassMethodBody and isPrivateFieldName(indexName),
+		} :: Syntax.AstExprIndexName
+	elseif TokenType == OpenBracket then
+		nextLexeme()
+
+		const key = Parser.parseExpr()
+		local endPosition = key.location.end_
+
+		if expectAndConsume(CloseBracket, "class reference expression") then
+			endPosition = vector.create(PreviousEndLine, PreviousEndColumn)
+		end
+
+		return {
+			kind = "ExprIndexExpr",
+			location = { begin = start, end_ = endPosition },
+			expr = name,
+			index = key,
+		} :: Syntax.AstExprIndexExpr
+	end
+
+	return name
+end
+
+-- from Parser.cpp:atClassKeyword
+const function atClassKeyword(): boolean
+	if TokenType ~= Name then
+		return false
+	end
+
+	if TokenString == "class" then
+		return NextType == Name
+	end
+
+	if TokenString == "open" then
+		return NextType == Name and NextString == "class"
+	end
+
+	return false
+end
+
+-- from Parser.cpp:parseClassStat
+const function parseClassStat(
+	start: Syntax.Location,
+	declModifier: Syntax.AstStatClassDeclModifier,
+	open: boolean
+): Syntax.AstStatClass | Syntax.AstStatError
+	local name = parseNameOpt("class name")
+
+	if not name then
+		name = {
+			name = { value = "%error-id%" },
+			location = currentLocation(),
+		} :: Syntax.Binding
+	end
+
+	const className = name :: Syntax.Binding
+	local superExpr: Syntax.AstExpr? = nil
+
+	if TokenType == Name and TokenString == "extends" then
+		nextLexeme()
+		superExpr = parseClassRefExpr()
+	end
+
+	local nameLocal: Syntax.AstLocal? = nil
+	local nameExpr: Syntax.AstExpr? = nil
+
+	if declModifier == "None" then
+		const existing = LocalMap[className.name.value]
+
+		if existing then
+			if existing.functionDepth < TypeFunctionDepth then
+				return reportStatError(
+					currentLocation(),
+					{},
+					{},
+					"Type function cannot assign to outer local '%s'",
+					existing.name
+				)
+			end
+
+			nameExpr = {
+				kind = "ExprLocal",
+				location = className.location,
+				["local"] = existing,
+				upvalue = existing.functionDepth ~= #FunctionStack - 1,
+			} :: Syntax.AstExprLocal
+		else
+			nameExpr = {
+				kind = "ExprGlobal",
+				location = className.location,
+				name = className.name.value,
+			} :: Syntax.AstExprGlobal
+		end
+
+		if not isExprLValue(nameExpr :: Syntax.AstExpr) then
+			nameExpr = reportLValueError(nameExpr :: Syntax.AstExpr)
+		end
+	else
+		nameLocal = pushLocal({
+			name = className.name,
+			location = className.location,
+			isConst = declModifier == "Const" or declModifier == "Export",
+		} :: Syntax.Binding)
+	end
+
+	const members = {} :: { Syntax.AstClassMember }
+	const memberNames: { [string]: boolean } = {}
+	local privateFieldCount = 0
+	local privateMethodCount = 0
+
+	while TokenType ~= ReservedEnd and TokenType ~= Eof do
+		local access: Syntax.AstClassAccess? = nil
+		local qualifierLocation = nil :: Syntax.Location?
+
+		if TokenType == Name then
+			if TokenString == "public" then
+				access = "Public" :: Syntax.AstClassAccess
+				qualifierLocation = currentLocation()
+				nextLexeme()
+			elseif TokenString == "private" then
+				access = "Private" :: Syntax.AstClassAccess
+				qualifierLocation = currentLocation()
+				nextLexeme()
+			end
+		end
+
+		if access and TokenType ~= ReservedFunction then
+			const propName = parseNameOpt("class property name")
+
+			if not propName then
+				continue
+			end
+
+			local propType = nil :: Syntax.AstType?
+			local typeColonLocation = nil :: Syntax.Location?
+
+			if TokenType == Colon then
+				typeColonLocation = currentLocation()
+				nextLexeme()
+				propType = parseType()
+			end
+
+			const nameError = getClassFieldNameError(propName.name.value, access)
+
+			if nameError then
+				report(propName.location, "%s", nameError)
+			elseif string.sub(propName.name.value, 1, 2) == "__" then
+				report(propName.location, "Class properties cannot start with '__'")
+			elseif memberNames[propName.name.value] then
+				report(propName.location, "Duplicate class member '%s'", propName.name.value)
+			else
+				memberNames[propName.name.value] = true
+
+				if access == "Private" then
+					privateFieldCount += 1
+				end
+
+				table.insert(
+					members,
+					{
+						kind = "ClassProperty",
+						qualifierLocation = qualifierLocation,
+						name = propName.name,
+						nameLocation = propName.location,
+						typeColonLocation = typeColonLocation,
+						type = propType,
+						access = access,
+					} :: Syntax.AstClassProperty
+				)
+			end
+		elseif TokenType == ReservedFunction then
+			const methodAccess = access or "Public"
+			const matchFunctionType = TokenType
+			const matchFunctionLine, matchFunctionColumn = TokenStartLine, TokenStartColumn
+			const matchFunctionEndLine, matchFunctionEndColumn = TokenEndLine, TokenEndColumn
+
+			nextLexeme()
+
+			const methodNameParsed, nameStartLine, nameStartColumn, nameEndLine, nameEndColumn =
+				parseNameScalars("method name")
+
+
+			const methodName = methodNameParsed or "%error-id%"
+
+			const methodNameLocation = {
+				begin = vector.create(nameStartLine, nameStartColumn),
+				end_ = vector.create(nameEndLine, nameEndColumn),
+			}
+
+			MatchRecoveryStopOnToken[ReservedEnd] += 1
+
+			const oldInClassMethodBody = InClassMethodBody
+
+			InClassMethodBody = true
+
+			const body = parseFunctionBody(
+				false,
+				matchFunctionType,
+				matchFunctionLine,
+				matchFunctionColumn,
+				matchFunctionEndLine,
+				matchFunctionEndColumn,
+				methodName,
+				nil,
+				nil,
+				EmptyArray :: Syntax.Attrs,
+				nil,
+				false
+			)
+
+			InClassMethodBody = oldInClassMethodBody
+
+			MatchRecoveryStopOnToken[ReservedEnd] -= 1
+
+			const selfAnnotation = if #body.args > 0 and body.args[1].name == "self" then body.args[1].annotation else nil
+
+			if selfAnnotation then
+				report(selfAnnotation.location, "The 'self' parameter cannot have a type annotation")
+			end
+
+			const nameError = getClassFieldNameError(methodName, methodAccess)
+
+			if nameError then
+				report(methodNameLocation, "%s", nameError)
+			elseif string.sub(methodName, 1, 2) == "__" then
+				if DisallowedClassMetamethods[methodName] then
+					report(methodNameLocation, "Classes cannot define '%s' as a metamethod", methodName)
+				elseif not AllowedClassMetamethods[methodName] then
+					report(
+						methodNameLocation,
+						"Cannot use '%s' as a method name: names starting with '__' are reserved",
+						methodName
+					)
+				end
+			end
+
+			if memberNames[methodName] then
+				report(methodNameLocation, "Duplicate class member '%s'", methodName)
+			else
+				memberNames[methodName] = true
+
+				if methodAccess == "Private" then
+					privateMethodCount += 1
+				end
+
+				table.insert(
+					members,
+					{
+						kind = "ClassMethod",
+						qualifierLocation = qualifierLocation,
+						keywordLocation = {
+							begin = vector.create(matchFunctionLine, matchFunctionColumn),
+							end_ = vector.create(matchFunctionEndLine, matchFunctionEndColumn),
+						},
+						functionName = { value = methodName },
+						nameLocation = methodNameLocation,
+						func = body,
+						access = methodAccess,
+					} :: Syntax.AstClassMethod
+				)
+			end
+		else
+			report(currentLocation(), "Only class properties and functions can be declared within a class")
+			nextLexeme()
+		end
+	end
+
+	if privateFieldCount > kMaxClassPrivateProperties then
+		report(
+			className.location,
+			"Exceeded the maximum of %d private fields in a class",
+			kMaxClassPrivateProperties
+		)
+	end
+
+	if privateMethodCount > kMaxClassPrivateProperties then
+		report(
+			className.location,
+			"Exceeded the maximum of %d private methods in a class",
+			kMaxClassPrivateProperties
+		)
+	end
+
+	const endLine, endColumn = TokenEndLine, TokenEndColumn
+
+	expectAndConsume(ReservedEnd, "class")
+
+	return {
+		kind = "StatClass",
+		location = {
+			begin = start.begin,
+			end_ = vector.create(endLine, endColumn),
+		},
+		exprName = nameExpr,
+		localName = nameLocal,
+		super = superExpr,
+		members = members,
+		declModifier = declModifier,
+		open = open,
+	} :: Syntax.AstStatClass
+end
+
+-- from Parser.cpp:parseLocal
+const function parseLocal(
 	start: Syntax.Location,
 	keywordPosition: Syntax.Position,
 	attributes: Syntax.Attrs?,
 	cstAttrLists: { Syntax.CstAttrList }?,
 	isConst: boolean
-): Syntax.AstStatLocal | Syntax.AstStatLocalFunction | Syntax.AstStatError
+): Syntax.AstStatLocal | Syntax.AstStatLocalFunction | Syntax.AstStatClass | Syntax.AstStatError
 	if not isConst then
-		nextLexeme() -- local
+		nextLexeme()
 	end
 
-	if token_type == 299 then
-		const matchFunctionType = token_type
-		const matchFunctionLine = token_start_line
-		local matchFunctionColumn = token_start_col
-		const matchFunctionEndLine, matchFunctionEndColumn = token_end_line, token_end_col
+	if UserDefinedClasses and atClassKeyword() then
+		const open = TokenString == "open"
+
+		if open then
+			nextLexeme()
+		end
+
 		nextLexeme()
 
-		-- matchFunction is only used for diagnostics; to make it suitable for detecting missed indentation between
-		-- `local function` and `end`, we patch the token to begin at the column where `local` starts
+		if attributes and #attributes ~= 0 then
+			report(start, "Attributes are not supported on class declarations")
+		end
+
+		return parseClassStat(start, if isConst then "Const" else "Local", open)
+	end
+
+	if TokenType == ReservedFunction then
+		const matchFunctionType = TokenType
+		const matchFunctionLine = TokenStartLine
+		local matchFunctionColumn = TokenStartColumn
+		const matchFunctionEndLine, matchFunctionEndColumn = TokenEndLine, TokenEndColumn
+
+		nextLexeme()
+
 		if matchFunctionLine == start.begin.x then
 			matchFunctionColumn = start.begin.y
 		end
 
-		local name, nameStartLine, nameStartColumn, nameEndLine, nameEndColumn =
+		const nameParsed, nameStartLine, nameStartColumn, nameEndLine, nameEndColumn =
 			parseNameScalars("variable name")
-		name = name or "%error-id%"
+
+
+		const name = nameParsed or "%error-id%"
+
 		const nameLocation = {
 			begin = vector.create(nameStartLine, nameStartColumn),
 			end_ = vector.create(nameEndLine, nameEndColumn),
 		}
 
-		matchRecovery[296] += 1
+		MatchRecoveryStopOnToken[ReservedEnd] += 1
 
-		const body, var = parseFunctionBodyImpl(
+		const body, var = parseFunctionBody(
 			false,
 			matchFunctionType,
 			matchFunctionLine,
@@ -3986,7 +4772,7 @@ const function parseLocalImpl(
 			isConst
 		)
 
-		matchRecovery[296] -= 1
+		MatchRecoveryStopOnToken[ReservedEnd] -= 1
 
 		const node = {
 			kind = "StatLocalFunction",
@@ -3994,10 +4780,10 @@ const function parseLocalImpl(
 			name = var,
 			func = body,
 			isConst = isConst,
-			constKeywordBegin = if isConst and Flags.LuauStoreConstKeywordBegin then keywordPosition else nil,
+			constKeywordBegin = if isConst then keywordPosition else nil,
 		} :: Syntax.AstStatLocalFunction
 
-		if storeCstData then
+		if StoreCstData then
 			node.cstNode = {
 				kind = "CstStatLocalFunction",
 				attrLists = cstAttrLists or {},
@@ -4010,31 +4796,32 @@ const function parseLocalImpl(
 	else
 		if attributes and #attributes ~= 0 then
 			return reportStatError(
-				snapshot(),
+				currentLocation(),
 				{},
 				{},
 				"Expected 'function' after local declaration with attribute, but got %s instead",
-				ToString(token_type, token_string, token_codepoint)
+				lexemeToString(TokenType, TokenString, TokenCodepoint)
 			)
 		end
 
-		matchRecovery[61] += 1
+		MatchRecoveryStopOnToken[Assign] += 1
 
 		const names: { Syntax.Binding } = {}
-		const varsCommaPositions: { Syntax.Position }? = if storeCstData then {} else nil
+		const varsCommaPositions: { Syntax.Position }? = if StoreCstData then {} else nil
+
 		parseBindingList(names, false, varsCommaPositions, nil, nil, isConst)
 
-		matchRecovery[61] -= 1
+		MatchRecoveryStopOnToken[Assign] -= 1
 
 		const vars: { Syntax.AstLocal } = {}
 		const values: { Syntax.AstExpr } = {}
-		const valuesCommaPositions: { Syntax.Position }? = if storeCstData then {} else nil
+		const valuesCommaPositions: { Syntax.Position }? = if StoreCstData then {} else nil
 		local equalsSignLocation: Syntax.Location? = nil
 
-		if token_type == 61 then
-			equalsSignLocation = snapshot()
+		if TokenType == Assign then
+			equalsSignLocation = currentLocation()
 			nextLexeme()
-			parseExprListImpl(values, valuesCommaPositions)
+			parseExprList(values, valuesCommaPositions)
 		end
 
 		for _, binding in names do
@@ -4042,8 +4829,9 @@ const function parseLocalImpl(
 		end
 
 		local end_
+
 		if #values == 0 then
-			end_ = vector.create(prev_end_line, prev_end_col)
+			end_ = vector.create(PreviousEndLine, PreviousEndColumn)
 		else
 			end_ = values[#values].location.end_
 		end
@@ -4075,18 +4863,22 @@ const function parseLocalImpl(
 	end
 end
 
+-- from Parser.cpp:parseExportValue
 const function checkDuplicateExport(name: string, location: Syntax.Location): boolean
-	if declaredExportBindings[name] then
+	if DeclaredExportBindings[name] then
 		return false
 	end
 
-	if declaredExportBindings == EmptyArray then
-		declaredExportBindings = {}
+	if DeclaredExportBindings == EmptyArray then
+		DeclaredExportBindings = {}
 	end
-	declaredExportBindings[name] = location
+
+	DeclaredExportBindings[name] = location
+
 	return true
 end
 
+-- from Parser.cpp:parseExportValue
 const function exportLocalStat(stat: Syntax.AstStat, keywordLocation: Syntax.Location): Syntax.AstStat
 	if stat.kind == "StatLocal" then
 		stat.isExported = true
@@ -4105,279 +4897,53 @@ const function exportLocalStat(stat: Syntax.AstStat, keywordLocation: Syntax.Loc
 	return stat
 end
 
--- classrefexp -> NAME { `.' NAME | `[' exp `]' }
-const function parseClassRefExprImpl(): Syntax.AstExpr
-	const start = snapshot().begin
-	const name = parseNameExprImpl("class reference expression")
-
-	if token_type == 46 then
-		const opPosition = snapshot().begin
-		nextLexeme()
-		const index, indexStartLine, indexStartColumn, indexEndLine, indexEndColumn =
-			parseNameScalars("class reference expression")
-		const indexName = index or "%error-id%"
-		return {
-			kind = "ExprIndexName",
-			location = {
-				begin = start,
-				end_ = vector.create(indexEndLine, indexEndColumn),
-			},
-			expr = name,
-			index = indexName,
-			indexLocation = {
-				begin = vector.create(indexStartLine, indexStartColumn),
-				end_ = vector.create(indexEndLine, indexEndColumn),
-			},
-			opPosition = opPosition,
-			op = 46,
-		} :: Syntax.AstExprIndexName
-	elseif token_type == 91 then
-		nextLexeme()
-		const key = ParserFunctions.parseExpr()
-		local endPosition = key.location.end_
-		if expectAndConsume(93, "class reference expression") then
-			endPosition = vector.create(prev_end_line, prev_end_col)
-		end
-		return {
-			kind = "ExprIndexExpr",
-			location = { begin = start, end_ = endPosition },
-			expr = name,
-			index = key,
-		} :: Syntax.AstExprIndexExpr
-	end
-
-	return name
-end
-
-const function parseClassStatImpl(
-	start: Syntax.Location,
-	exported: boolean,
-	open: boolean
-): Syntax.AstStatClass | Syntax.AstStatError
-	local name = parseNameOptImpl("type name")
-
-	if not name then
-		name = {
-			name = { value = "%error-id%" },
-			location = snapshot(),
-		} :: Syntax.Binding
-	end
-	const className = name :: Syntax.Binding
-	local superExpr: Syntax.AstExpr? = nil
-	if token_type == 281 and token_string == "extends" then
-		nextLexeme()
-		superExpr = parseClassRefExprImpl()
-	end
-
-	const nameLocal = {
-		name = className.name.value,
-		location = className.location,
-		shadow = nil,
-		functionDepth = #functionStack - 1,
-		loopDepth = functionStack[#functionStack].loopDepth,
-		annotation = nil,
-		isConst = true,
-		isExported = false,
-	} :: Syntax.AstLocal
-
-	const members = {} :: { Syntax.AstClassMember }
-	const memberNames: { [string]: boolean } = {}
-
-	while token_type ~= 296 and token_type ~= 0 do
-		local qualifierLocation = nil :: Syntax.Location?
-		if token_type == 281 and token_string == "public" then
-			qualifierLocation = snapshot()
-			nextLexeme()
-		end
-
-		if qualifierLocation and token_type ~= 299 then
-			const propName = parseNameOptImpl("class property name")
-			if not propName then
-				continue
-			end
-
-			local propType = nil :: Syntax.AstType?
-			local typeColonLocation = nil :: Syntax.Location?
-
-			if token_type == 58 then
-				typeColonLocation = snapshot()
-				nextLexeme()
-				propType = parseTypeImpl()
-			end
-
-			if propName.name.value == "new" then
-				report(propName.location, "Class properties cannot be named 'new'. Define a method named '__init' to define a constructor.")
-			elseif string.sub(propName.name.value, 1, 2) == "__" then
-				report(propName.location, "Class properties cannot start with '__'")
-			elseif memberNames[propName.name.value] then
-				report(propName.location, "Duplicate class member '%s'", propName.name.value)
-			else
-				memberNames[propName.name.value] = true
-				table.insert(
-					members,
-					{
-						kind = "ClassProperty",
-						qualifierLocation = qualifierLocation,
-						name = propName.name,
-						nameLocation = propName.location,
-						typeColonLocation = typeColonLocation,
-						type = propType,
-					} :: Syntax.AstClassProperty
-				)
-			end
-		elseif token_type == 299 then
-			const matchFunctionType = token_type
-			const matchFunctionLine, matchFunctionColumn = token_start_line, token_start_col
-			const matchFunctionEndLine, matchFunctionEndColumn = token_end_line, token_end_col
-			nextLexeme()
-
-			local methodName, nameStartLine, nameStartColumn, nameEndLine, nameEndColumn =
-				parseNameScalars("method name")
-			methodName = methodName or "%error-id%"
-			const methodNameLocation = {
-				begin = vector.create(nameStartLine, nameStartColumn),
-				end_ = vector.create(nameEndLine, nameEndColumn),
-			}
-
-			matchRecovery[296] += 1
-			const body = parseFunctionBodyImpl(
-				false,
-				matchFunctionType,
-				matchFunctionLine,
-				matchFunctionColumn,
-				matchFunctionEndLine,
-				matchFunctionEndColumn,
-				methodName,
-				nil,
-				nil,
-				EmptyArray :: Syntax.Attrs,
-				nil,
-				false
-			)
-			matchRecovery[296] -= 1
-
-			const selfAnnotation = if #body.args > 0 and body.args[1].name == "self" then body.args[1].annotation else nil
-			if selfAnnotation then
-				report(selfAnnotation.location, "The 'self' parameter cannot have a type annotation")
-			end
-
-			if methodName == "new" then
-				report(methodNameLocation, "Class methods cannot be named 'new'.  Name it '__init' to define a constructor.")
-			elseif string.sub(methodName, 1, 2) == "__" then
-				if DisallowedClassMetamethods[methodName] then
-					report(methodNameLocation, "Classes cannot define '%s' as a metamethod", methodName)
-				elseif not AllowedClassMetamethods[methodName] then
-					report(
-						methodNameLocation,
-						"Cannot use '%s' as a method name: names starting with '__' are reserved",
-						methodName
-					)
-				end
-			end
-
-			if methodName == "__init" then
-				if #body.args < 1 then
-					report(methodNameLocation, "__init must have at least one parameter")
-				elseif body.args[1].name ~= "self" then
-					report(body.args[1].location, "__init's first parameter must be named self")
-				end
-			end
-
-			if memberNames[methodName] then
-				report(methodNameLocation, "Duplicate class member '%s'", methodName)
-			else
-				memberNames[methodName] = true
-				table.insert(
-					members,
-					{
-						kind = "ClassMethod",
-						qualifierLocation = qualifierLocation,
-						keywordLocation = {
-							begin = vector.create(matchFunctionLine, matchFunctionColumn),
-							end_ = vector.create(matchFunctionEndLine, matchFunctionEndColumn),
-						},
-						functionName = { value = methodName },
-						nameLocation = methodNameLocation,
-						func = body,
-					} :: Syntax.AstClassMethod
-				)
-			end
-		else
-			report(snapshot(), "Only class properties and functions can be declared within a class")
-			nextLexeme()
-		end
-	end
-
-	const endLine, endColumn = token_end_line, token_end_col
-	expectAndConsume(296, "class")
-
-	const node = {
-		kind = "StatClass",
-		location = {
-			begin = start.begin,
-			end_ = vector.create(endLine, endColumn),
-		},
-		name = nameLocal,
-		super = superExpr,
-		members = members,
-		exported = exported,
-		open = open,
-	} :: Syntax.AstStatClass
-
-	if recursionCounter > 1 then
-		report(nameLocal.location, "Cannot declare class '%s' inside another statement or expression", nameLocal.name)
-	end
-
-	if classesWithinModule[nameLocal.name] then
-		return reportStatError(
-			nameLocal.location,
-			{},
-			{ node },
-			"A class named '%s' has already been declared in this module",
-			nameLocal.name
-		)
-	end
-
-	if classesWithinModule == EmptyArray then
-		classesWithinModule = {}
-	end
-	classesWithinModule[nameLocal.name] = node
-	return node
-end
-
-const function parseExportValueImpl(
+-- from Parser.cpp:parseExportValue
+const function parseExportValue(
 	start: Syntax.Location,
 	keywordPosition: Syntax.Position,
 	attributes: Syntax.Attrs,
 	cstAttrLists: { Syntax.CstAttrList }?
 ): Syntax.AstStat
-	if #functionStack ~= 1 or recursionCounter ~= 1 then
+	if #FunctionStack ~= 1 or RecursionCounter ~= 1 then
 		report(start, "'export' may only be applied to top-level statements")
 	end
 
-	if hasModuleReturn then
+	if HasModuleReturn then
 		report(start, "Exporting values is not compatible with top-level return (export/return conflict)")
 	end
 
-	if #attributes ~= 0 and token_type ~= 299 then
+	if #attributes ~= 0 and TokenType ~= ReservedFunction then
 		report(
-			snapshot(),
+			currentLocation(),
 			"Expected 'function' after export declaration with attribute, but got %s instead",
-			ToString(token_type, token_string, token_codepoint)
+			lexemeToString(TokenType, TokenString, TokenCodepoint)
 		)
 	end
 
-	if token_type == 302 then
-		const localKeywordLocation = snapshot()
+	if TokenType == ReservedLocal then
+		const localKeywordLocation = currentLocation()
 
-		if next_type == 299 then
-			report(start, "'export' must be followed by an identifier or 'function'; try removing 'local'")
-			return parseLocalImpl(start, localKeywordLocation.begin, nil, nil, true)
+		if NextType == ReservedFunction then
+			report(
+				start,
+				if UserDefinedClasses
+					then "'export' must be followed by an identifier, 'function', or a class declaration; try removing 'local'"
+					else "'export' must be followed by an identifier or 'function'; try removing 'local'"
+			)
+
+			return parseLocal(start, localKeywordLocation.begin, nil, nil, true)
+		elseif UserDefinedClasses and NextType == Name and NextString == "class" then
+			report(
+				start,
+				"'export' must be followed by an identifier, 'function', or a class declaration; try removing 'local'"
+			)
+
+			return parseLocal(start, localKeywordLocation.begin, nil, nil, true)
 		end
 
-		return exportLocalStat(parseLocalImpl(start, keywordPosition, nil, nil, false), localKeywordLocation)
-	elseif token_type == 299 then
-		const stat = parseLocalImpl(start, keywordPosition, attributes, cstAttrLists, true)
+		return exportLocalStat(parseLocal(start, keywordPosition, nil, nil, false), localKeywordLocation)
+	elseif TokenType == ReservedFunction then
+		const stat = parseLocal(start, keywordPosition, attributes, cstAttrLists, true)
 
 		if stat.kind == "StatLocalFunction" and stat.name then
 			if not checkDuplicateExport(stat.name.name, stat.name.location) then
@@ -4389,67 +4955,96 @@ const function parseExportValueImpl(
 		end
 
 		return stat
-	elseif token_type == 281 and token_string == "const" then
-		const constKeywordLocation = snapshot()
+	elseif TokenType == Name and TokenString == "const" then
+		const constKeywordLocation = currentLocation()
+
 		nextLexeme()
 
-		if token_type == 299 then
-			report(start, "'export' must be followed by an identifier or 'function'")
-			return parseLocalImpl(start, constKeywordLocation.begin, nil, nil, true)
+		if UserDefinedClasses and atClassKeyword() then
+			report(
+				start,
+				"'export' must be followed by an identifier, 'function', or a class declaration; try removing 'const'"
+			)
+
+			return parseLocal(start, constKeywordLocation.begin, nil, nil, true)
+		elseif TokenType == ReservedFunction then
+			report(
+				start,
+				if UserDefinedClasses
+					then "'export' must be followed by an identifier, 'function', or a class declaration; try removing 'const'"
+					else "'export' must be followed by an identifier or 'function'"
+			)
+
+			return parseLocal(start, constKeywordLocation.begin, nil, nil, true)
 		end
 
-		return exportLocalStat(parseLocalImpl(start, constKeywordLocation.begin, nil, nil, true), constKeywordLocation)
-	elseif Flags.DebugLuauUserDefinedClasses and token_type == 281 and (token_string == "class" or token_string == "open") then
-		const open = token_string == "open"
+		return exportLocalStat(parseLocal(start, constKeywordLocation.begin, nil, nil, true), constKeywordLocation)
+	elseif UserDefinedClasses and atClassKeyword() then
+		const open = TokenString == "open"
+
 		nextLexeme()
+
 		if open then
-			if token_type ~= 281 or token_string ~= "class" then
+			if TokenType ~= Name or TokenString ~= "class" then
 				return reportStatError(start, {}, {}, "Incomplete statement: expected a class definition after 'open'")
 			end
+
 			nextLexeme()
 		end
-		const stat = parseClassStatImpl(start, true, open)
+
+		const stat = parseClassStat(start, "Export", open)
 
 		if stat.kind == "StatClass" then
-			if not checkDuplicateExport(stat.name.name, stat.name.location) then
-				report(stat.name.location, "Duplicate exported class '%s'", stat.name.name)
+			const classLocal = stat.localName :: Syntax.AstLocal
+
+			if not checkDuplicateExport(classLocal.name, classLocal.location) then
+				report(classLocal.location, "Duplicate exported identifier '%s'", classLocal.name)
 			end
 
-			stat.name.isExported = true
+			classLocal.isExported = true
 		end
 
 		return stat
 	end
 
-	return reportStatError(start, {}, {}, "'export' must be followed by an identifier or 'function'")
+	return reportStatError(
+		start,
+		{},
+		{},
+		if UserDefinedClasses
+			then "'export' must be followed by an identifier, 'function', or a class declaration"
+			else "'export' must be followed by an identifier or 'function'"
+	)
 end
 
--- prefixexp -> NAME | '(' expr ')'
-const function parsePrefixExprImpl(): Syntax.AstExpr
-	if token_type == 40 then
-		const start = vector.create(token_start_line, token_start_col)
-		const Paren_type = token_type
-		const Paren_line = token_start_line
-		const Paren_col = token_start_col
+-- from Parser.cpp:parsePrefixExpr
+const function parsePrefixExpr(): Syntax.AstExpr
+	if TokenType == OpenParen then
+		const start = vector.create(TokenStartLine, TokenStartColumn)
+		const Paren_type = TokenType
+		const Paren_line = TokenStartLine
+		const Paren_col = TokenStartColumn
+
 		nextLexeme()
 
-		const expr = ParserFunctions.parseExpr()
+		const expr = Parser.parseExpr()
 
-		local end_ = vector.create(token_end_line, token_end_col)
+		local end_ = vector.create(TokenEndLine, TokenEndColumn)
 		local closeLine, closeColumn = 0, 0
-		if token_type ~= 41 then
+
+		if TokenType ~= CloseParen then
 			expectMatchAndConsumeFail(
 
-				41,
+				CloseParen,
 				Paren_type,
 				Paren_line,
 				Paren_col,
-				token_type == 61 and "; did you mean to use '{' when defining a table?" or nil
+				TokenType == Assign and "; did you mean to use '{' when defining a table?" or nil
 			)
 
-			end_ = vector.create(prev_end_line, prev_end_col)
+			end_ = vector.create(PreviousEndLine, PreviousEndColumn)
 		else
-			closeLine, closeColumn = token_start_line, token_start_col
+			closeLine, closeColumn = TokenStartLine, TokenStartColumn
 			nextLexeme()
 		end
 
@@ -4462,7 +5057,7 @@ const function parsePrefixExprImpl(): Syntax.AstExpr
 			expr = expr,
 		} :: Syntax.AstExprGroup
 
-		if storeCstData then
+		if StoreCstData then
 			node.cstNode = {
 				kind = "CstExprGroup",
 				closePosition = vector.create(closeLine, closeColumn),
@@ -4471,38 +5066,22 @@ const function parsePrefixExprImpl(): Syntax.AstExpr
 
 		return node
 	else
-		return parseNameExprImpl("expression")
+		return parseNameExpr("expression")
 	end
 end
 
-const function parseIndexNameScalars(context: string?, prev: Syntax.Position): (string?, number, number, number, number)
-	if token_type == 281 then
-		return parseNameScalars(context)
-	end
-
-	reportNameError(context)
-
-	if token_type >= 291 and token_type < 312 and token_start_line == prev.x then
-		const name = token_string
-		const startLine, startColumn = token_start_line, token_start_col
-		const endLine, endColumn = token_end_line, token_end_col
-		nextLexeme()
-		return name, startLine, startColumn, endLine, endColumn
-	end
-
-	return "%error-id%", token_start_line, token_start_col, token_end_line, token_end_col
-end
-
-const function parseTypeParamsImpl(
+-- from Parser.cpp:parseTypeParams
+const function parseTypeParams(
 	openingPosRef: { Syntax.Position }?,
 	commaPosRef: { Syntax.Position }?,
 	closingPosRef: { Syntax.Position }?
 ): { Syntax.AstTypeOrPack }
 	const params = {} :: { Syntax.AstTypeOrPack }
 
-	if token_type == 60 then
-		const beginType = token_type
-		const beginLine, beginColumn = token_start_line, token_start_col
+	if TokenType == Less then
+		const beginType = TokenType
+		const beginLine, beginColumn = TokenStartLine, TokenStartColumn
+
 		if openingPosRef then
 			openingPosRef[1] = vector.create(beginLine, beginColumn)
 		end
@@ -4511,50 +5090,40 @@ const function parseTypeParamsImpl(
 
 		while true do
 			if shouldParseTypePack() then
-				const pack = parseTypePackImpl()
+				const pack = parseTypePack()
+
 				table.insert(params, { typePack = pack, type = nil })
-			elseif token_type == 40 then
-				const beginParenLine, beginParenColumn = token_start_line, token_start_col
+			elseif TokenType == OpenParen then
+				const beginParenLine, beginParenColumn = TokenStartLine, TokenStartColumn
 				local type_: Syntax.AstType? = nil
 				local typePack: Syntax.AstTypePack? = nil
-				const t = token_type
+				const t = TokenType
 
-				if t ~= 124 and t ~= 38 then
-					type_, typePack = ParserFunctions.parseSimpleType(true, false)
+				if t ~= Pipe and t ~= Ampersand then
+					type_, typePack = Parser.parseSimpleType(true, false)
 				end
-
-				--/ Consider the following type:
-
-				--  X<(T)>
-
-				-- Is this a type pack or a parenthesized type? The
-				-- assumption will be a type pack, as that's what allows one
-				-- to express either a singular type pack or a potential
-				-- complex type.
 
 				if typePack then
 					if
 						typePack.kind == "TypePackExplicit"
 						and #typePack.types == 1
 						and not typePack.tailType
-						and (token_type == 124 or token_type == 63 or token_type == 38)
+						and (TokenType == Pipe or TokenType == Question or TokenType == Ampersand)
 					then
-						-- If we parsed an explicit type pack with a single
-						-- type in it (something of the form `(T)`), and
-						-- the next lexeme is one that follows a type
-						-- (&, |, ?), then assume that this was actually a
-						-- parenthesized type.
-
 						const parenTy = typePack.types[1]
 
 						const node = {
 							kind = "TypeGroup",
-							location = parenTy.location,
+							location = {
+								begin = vector.create(beginParenLine, beginParenColumn),
+								end_ = vector.create(PreviousEndLine, PreviousEndColumn),
+							},
 							type = parenTy,
 						} :: Syntax.AstTypeGroup
 
-						if storeCstData then
+						if StoreCstData then
 							local closePosition = parenTy.location.end_
+
 							if typePack.cstNode and typePack.cstNode.closeParenthesesPosition then
 								closePosition = typePack.cstNode.closeParenthesesPosition
 							end
@@ -4567,64 +5136,67 @@ const function parseTypeParamsImpl(
 
 						table.insert(
 							params,
-							{ type = parseTypeSuffixImpl(node, beginParenLine, beginParenColumn), typePack = nil }
+							{ type = parseTypeSuffix(node, beginParenLine, beginParenColumn), typePack = nil }
 						)
 					else
-						-- Otherwise, it's a type pack.
 						table.insert(params, { type = nil, typePack = typePack })
 					end
 				else
 					table.insert(
 						params,
-						{ type = parseTypeSuffixImpl(type_, beginParenLine, beginParenColumn), typePack = nil }
+						{ type = parseTypeSuffix(type_, beginParenLine, beginParenColumn), typePack = nil }
 					)
 				end
-			elseif token_type == 62 and #params == 0 then
+			elseif TokenType == Greater and #params == 0 then
 				break
 			else
-				table.insert(params, { type = parseTypeImpl(false), typePack = nil })
+				table.insert(params, { type = parseType(false), typePack = nil })
 			end
 
-			if token_type == 44 then
+			if TokenType == Comma then
 				if commaPosRef then
-					table.insert(commaPosRef, vector.create(token_start_line, token_start_col))
+					table.insert(commaPosRef, vector.create(TokenStartLine, TokenStartColumn))
 				end
+
 				nextLexeme()
 			else
 				break
 			end
 		end
 
-		if expectMatchAndConsume(62, beginType, beginLine, beginColumn, false) and closingPosRef then
-			closingPosRef[1] = vector.create(prev_start_line, prev_start_col)
+		if expectMatchAndConsume(Greater, beginType, beginLine, beginColumn, false) and closingPosRef then
+			closingPosRef[1] = vector.create(PreviousStartLine, PreviousStartColumn)
 		end
 	end
+
 	return params
 end
 
--- // Explicit Type Instantiation
-
+-- from Parser.cpp:parseTypeInstantiationExpr
 const function parseTypeInstantiationExpr(): ({ Syntax.AstTypeOrPack }, Syntax.CstTypeInstantiation?, Syntax.Position)
-	const begin_type, begin_line, begin_col = token_type, token_start_line, token_start_col
-	const leftArrow1 = if storeCstData then vector.create(token_start_line, token_start_col) else nil
+	const begin_type, begin_line, begin_col = TokenType, TokenStartLine, TokenStartColumn
+	const leftArrow1 = if StoreCstData then vector.create(TokenStartLine, TokenStartColumn) else nil
+
 	nextLexeme()
 
-	const leftArrow2Ref: { Syntax.Position }? = if storeCstData then {} else nil
-	const commaPositions: { Syntax.Position }? = if storeCstData then {} else nil
-	const rightArrow1Ref: { Syntax.Position }? = if storeCstData then {} else nil
+	const leftArrow2Ref: { Syntax.Position }? = if StoreCstData then {} else nil
+	const commaPositions: { Syntax.Position }? = if StoreCstData then {} else nil
+	const rightArrow1Ref: { Syntax.Position }? = if StoreCstData then {} else nil
 
-	const typesOrPacks = parseTypeParamsImpl(leftArrow2Ref, commaPositions, rightArrow1Ref)
+	const typesOrPacks = parseTypeParams(leftArrow2Ref, commaPositions, rightArrow1Ref)
 
-	const endStartLine, endStartColumn = token_start_line, token_start_col
-	const endPosition = vector.create(token_end_line, token_end_col)
-	const rightArrow2 = if storeCstData
-		then if token_type == 62
+	const endStartLine, endStartColumn = TokenStartLine, TokenStartColumn
+	const endPosition = vector.create(TokenEndLine, TokenEndColumn)
+	const rightArrow2 = if StoreCstData
+		then if TokenType == Greater
 			then vector.create(endStartLine, endStartColumn)
 			else vector.create(0, 0)
 		else nil
-	expectMatchAndConsume(62, begin_type, begin_line, begin_col)
+
+	expectMatchAndConsume(Greater, begin_type, begin_line, begin_col)
 
 	local cstData: Syntax.CstTypeInstantiation? = nil
+
 	if leftArrow1 and leftArrow2Ref and commaPositions and rightArrow1Ref and rightArrow2 then
 		cstData = {
 			kind = "CstTypeInstantiation",
@@ -4643,52 +5215,58 @@ const function parseTypeInstantiationExpr(): ({ Syntax.AstTypeOrPack }, Syntax.C
 	return typesOrPacks, nil, endPosition
 end
 
+-- from Parser.cpp:reportAmbiguousCallError
 const function reportAmbiguousCallError()
 	report(
-		snapshot(),
+		currentLocation(),
 		"Ambiguous syntax: this looks like an argument list for a function call, but could also be a start of new statement; use ';' to separate statements"
 	)
 end
 
-const function reportFunctionArgsErrorImpl(func: Syntax.AstExpr, selfCall: boolean): Syntax.AstExpr
-	if selfCall and token_start_line ~= func.location.end_.x then
+-- from Parser.cpp:reportFunctionArgsError
+const function reportFunctionArgsError(func: Syntax.AstExpr, selfCall: boolean): Syntax.AstExpr
+	if selfCall and TokenStartLine ~= func.location.end_.x then
 		return reportExprError(func.location :: Syntax.Location, { func }, "Expected function call arguments after '('")
 	else
 		return reportExprError(
 			{
 				begin = func.location.begin,
-				end_ = vector.create(token_start_line, token_start_col),
+				end_ = vector.create(TokenStartLine, TokenStartColumn),
 			},
 			{ func },
 			"Expected '(', '{' or <string> when parsing function call, got %s",
-			ToString(token_type, token_string, token_codepoint)
+			lexemeToString(TokenType, TokenString, TokenCodepoint)
 		)
 	end
 end
 
--- args ::=  `(' [explist] `)' | tableconstructor | String
-const function parseFunctionArgsImpl(func: Syntax.AstExpr, selfCall: boolean): Syntax.AstExpr
-	if token_type == 40 then
-		const argStart = vector.create(token_end_line, token_end_col)
-		if func.location.end_.x ~= token_start_line then
+-- from Parser.cpp:parseFunctionArgs
+const function parseFunctionArgs(func: Syntax.AstExpr, selfCall: boolean): Syntax.AstExpr
+	if TokenType == OpenParen then
+		const argStart = vector.create(TokenEndLine, TokenEndColumn)
+
+		if func.location.end_.x ~= TokenStartLine then
 			reportAmbiguousCallError()
 		end
 
-		const paren_type, paren_line, paren_col = token_type, token_start_line, token_start_col
+		const paren_type, paren_line, paren_col = TokenType, TokenStartLine, TokenStartColumn
+
 		nextLexeme()
 
 		local args = EmptyArray :: { Syntax.AstExpr }
-		const commaPositions: { Syntax.Position }? = if storeCstData then {} else nil
-		if token_type ~= 41 then
+		const commaPositions: { Syntax.Position }? = if StoreCstData then {} else nil
+
+		if TokenType ~= CloseParen then
 			args = {}
-			parseExprListImpl(args, commaPositions)
+			parseExprList(args, commaPositions)
 		end
 
-		const endLine, endColumn = token_end_line, token_end_col
-		local closeParen: Syntax.Position? = if storeCstData then vector.create(0, 0) else nil
-		if expectMatchAndConsume(41, paren_type, paren_line, paren_col) then
+		const endLine, endColumn = TokenEndLine, TokenEndColumn
+		local closeParen: Syntax.Position? = if StoreCstData then vector.create(0, 0) else nil
+
+		if expectMatchAndConsume(CloseParen, paren_type, paren_line, paren_col) then
 			if closeParen then
-				closeParen = vector.create(prev_start_line, prev_start_col)
+				closeParen = vector.create(PreviousStartLine, PreviousStartColumn)
 			end
 		end
 
@@ -4701,6 +5279,7 @@ const function parseFunctionArgsImpl(func: Syntax.AstExpr, selfCall: boolean): S
 			self = selfCall,
 			typeArguments = EmptyArray :: { Syntax.AstTypeOrPack },
 			argLocation = { begin = argStart, end_ = endPosition },
+			tableCall = false,
 		} :: Syntax.AstExprCall
 
 		if commaPositions and closeParen then
@@ -4714,10 +5293,10 @@ const function parseFunctionArgsImpl(func: Syntax.AstExpr, selfCall: boolean): S
 		end
 
 		return result
-	elseif token_type == 123 then
-		const argStart = vector.create(token_end_line, token_end_col)
-		const expr = parseTableConstructorImpl()
-		const argEnd = vector.create(prev_end_line, prev_end_col)
+	elseif TokenType == OpenBrace then
+		const argStart = vector.create(TokenEndLine, TokenEndColumn)
+		const expr = parseTableConstructor()
+		const argEnd = vector.create(PreviousEndLine, PreviousEndColumn)
 
 		const result = {
 			kind = "ExprCall",
@@ -4733,9 +5312,10 @@ const function parseFunctionArgsImpl(func: Syntax.AstExpr, selfCall: boolean): S
 				begin = argStart,
 				end_ = argEnd,
 			},
+			tableCall = true,
 		} :: Syntax.AstExprCall
 
-		if storeCstData then
+		if StoreCstData then
 			result.cstNode = {
 				kind = "CstExprCall",
 				commaPositions = {},
@@ -4744,9 +5324,9 @@ const function parseFunctionArgsImpl(func: Syntax.AstExpr, selfCall: boolean): S
 		end
 
 		return result
-	elseif token_type == 278 or token_type == 279 then
-		const argLocation = snapshot()
-		const expr = parseStringImpl()
+	elseif TokenType == RawString or TokenType == QuotedString then
+		const argLocation = currentLocation()
+		const expr = parseString()
 
 		const result = {
 			kind = "ExprCall",
@@ -4759,9 +5339,10 @@ const function parseFunctionArgsImpl(func: Syntax.AstExpr, selfCall: boolean): S
 			self = selfCall,
 			typeArguments = EmptyArray :: { Syntax.AstTypeOrPack },
 			argLocation = argLocation,
+			tableCall = false,
 		} :: Syntax.AstExprCall
 
-		if storeCstData then
+		if StoreCstData then
 			result.cstNode = {
 				kind = "CstExprCall",
 				commaPositions = {},
@@ -4771,10 +5352,11 @@ const function parseFunctionArgsImpl(func: Syntax.AstExpr, selfCall: boolean): S
 
 		return result
 	else
-		return reportFunctionArgsErrorImpl(func, selfCall)
+		return reportFunctionArgsError(func, selfCall)
 	end
 end
 
+-- from Parser.cpp:parseExplicitTypeInstantiationExpr
 const function parseExplicitTypeInstantiationExpr(
 	start: Syntax.Position,
 	basedOnExpr: Syntax.AstExpr
@@ -4798,19 +5380,20 @@ const function parseExplicitTypeInstantiationExpr(
 	return expr
 end
 
--- primaryexp -> prefixexp { `.' NAME | `[' exp `]' | `:' NAME funcargs | funcargs }
-const function parsePrimaryExprImpl(asStatement: boolean): Syntax.AstExpr
-	local expr: Syntax.AstExpr = parsePrefixExprImpl()
+-- from Parser.cpp:parsePrimaryExpr
+const function parsePrimaryExpr(asStatement: boolean): Syntax.AstExpr
+	local expr: Syntax.AstExpr = parsePrefixExpr()
 
-	const oldRecursion = recursionCounter
+	const oldRecursion = RecursionCounter
 
 	while true do
-		if token_type == 46 then
-			const opPosition = vector.create(token_start_line, token_start_col)
+		if TokenType == Dot then
+			const opPosition = vector.create(TokenStartLine, TokenStartColumn)
+
 			nextLexeme()
 
 			const index, indexStartLine, indexStartColumn, indexEndLine, indexEndColumn =
-				parseIndexNameScalars(nil, opPosition)
+				parseIndexName(nil, opPosition)
 			const indexLocation = {
 				begin = vector.create(indexStartLine, indexStartColumn),
 				end_ = vector.create(indexEndLine, indexEndColumn),
@@ -4824,17 +5407,19 @@ const function parsePrimaryExprImpl(asStatement: boolean): Syntax.AstExpr
 				indexLocation = indexLocation,
 				opPosition = opPosition,
 				op = 46,
+				privateAccess = InClassMethodBody and isPrivateFieldName(index :: string),
 			} :: Syntax.AstExprIndexName
-		elseif token_type == 91 then
-			const bracket_type, bracket_line, bracket_col = token_type, token_start_line, token_start_col
+		elseif TokenType == OpenBracket then
+			const bracket_type, bracket_line, bracket_col = TokenType, TokenStartLine, TokenStartColumn
+
 			nextLexeme()
 
-			const index = ParserFunctions.parseExpr()
-			const end_ = vector.create(token_end_line, token_end_col)
+			const index = Parser.parseExpr()
+			const end_ = vector.create(TokenEndLine, TokenEndColumn)
 			local closeBracketLine, closeBracketColumn = 0, 0
 
-			if expectMatchAndConsume(93, bracket_type, bracket_line, bracket_col) then
-				closeBracketLine, closeBracketColumn = prev_start_line, prev_start_col
+			if expectMatchAndConsume(CloseBracket, bracket_type, bracket_line, bracket_col) then
+				closeBracketLine, closeBracketColumn = PreviousStartLine, PreviousStartColumn
 			end
 
 			expr = {
@@ -4844,19 +5429,20 @@ const function parsePrimaryExprImpl(asStatement: boolean): Syntax.AstExpr
 				index = index,
 			} :: Syntax.AstExprIndexExpr
 
-			if storeCstData then
+			if StoreCstData then
 				expr.cstNode = {
 					kind = "CstExprIndexExpr",
 					openBracketPosition = vector.create(bracket_line, bracket_col),
 					closeBracketPosition = vector.create(closeBracketLine, closeBracketColumn),
 				}
 			end
-		elseif token_type == 58 then
-			const opPosition = vector.create(token_start_line, token_start_col)
+		elseif TokenType == Colon then
+			const opPosition = vector.create(TokenStartLine, TokenStartColumn)
+
 			nextLexeme()
 
 			const index, indexStartLine, indexStartColumn, indexEndLine, indexEndColumn =
-				parseIndexNameScalars("method name", opPosition)
+				parseIndexName("method name", opPosition)
 			const indexLocation = {
 				begin = vector.create(indexStartLine, indexStartColumn),
 				end_ = vector.create(indexEndLine, indexEndColumn),
@@ -4870,48 +5456,52 @@ const function parsePrimaryExprImpl(asStatement: boolean): Syntax.AstExpr
 				indexLocation = indexLocation,
 				opPosition = opPosition,
 				op = 58,
+				privateAccess = InClassMethodBody and isPrivateFieldName(index :: string),
 			} :: Syntax.AstExprIndexName
 
 			local typeArgs: { Syntax.AstTypeOrPack } = {}
 			local cstInstantiation: Syntax.CstTypeInstantiation? = nil
 
-			if token_type == 60 and next_type == 60 then
+			if TokenType == Less and NextType == Less then
 				typeArgs, cstInstantiation = parseTypeInstantiationExpr()
 			end
 
-			const callExpr = parseFunctionArgsImpl(func, true)
+			const callExpr = parseFunctionArgs(func, true)
+
 			expr = callExpr
 
 			if #typeArgs > 0 and callExpr.kind == "ExprCall" then
 				callExpr.typeArguments = typeArgs
 			end
 
-			if storeCstData and cstInstantiation and (callExpr :: Syntax.AstExprCall).cstNode then
+			if StoreCstData and cstInstantiation and (callExpr :: Syntax.AstExprCall).cstNode then
 				(callExpr.cstNode :: Syntax.CstExprCall).explicitTypes = cstInstantiation
 			end
-		elseif token_type == 40 then
-			-- This error is handled inside 'parseFunctionArgs' as well, but for better error recovery we need to break out the current loop here
-			if not asStatement and expr.location.end_.x ~= token_start_line then
+		elseif TokenType == OpenParen then
+			if not asStatement and expr.location.end_.x ~= TokenStartLine then
 				reportAmbiguousCallError()
+
 				break
 			end
-			expr = parseFunctionArgsImpl(expr, false)
-		elseif token_type == 123 or token_type == 278 or token_type == 279 then
-			expr = parseFunctionArgsImpl(expr, false)
-		elseif token_type == 60 and next_type == 60 then
+
+			expr = parseFunctionArgs(expr, false)
+		elseif TokenType == OpenBrace or TokenType == RawString or TokenType == QuotedString then
+			expr = parseFunctionArgs(expr, false)
+		elseif TokenType == Less and NextType == Less then
 			expr = parseExplicitTypeInstantiationExpr(expr.location.begin, expr)
 		else
 			break
 		end
 
-		-- note: while the parser isn't recursive here, we're generating recursive structures of unbounded depth
 		incrementRecursionCounter("expression")
 	end
 
-	recursionCounter = oldRecursion
+	RecursionCounter = oldRecursion
+
 	return expr
 end
 
+-- from Parser.cpp:parseReturnType
 const function emptyReturnTypePack(location: Syntax.Location): Syntax.AstTypePackExplicit
 	return {
 		kind = "TypePackExplicit",
@@ -4921,41 +5511,48 @@ const function emptyReturnTypePack(location: Syntax.Location): Syntax.AstTypePac
 	} :: Syntax.AstTypePackExplicit
 end
 
-const function parseDeclaredExternTypeMethodImpl(attributes: Syntax.Attrs): Syntax.AstDeclaredExternTypeProperty
-	const startLine, startColumn = token_start_line, token_start_col
-	const startEndLine, startEndColumn = token_end_line, token_end_col
+-- from Parser.cpp:parseDeclaredExternTypeMethod
+const function parseDeclaredExternTypeMethod(attributes: Syntax.Attrs): Syntax.AstDeclaredExternTypeProperty
+	const startLine, startColumn = TokenStartLine, TokenStartColumn
+	const startEndLine, startEndColumn = TokenEndLine, TokenEndColumn
+
 	nextLexeme()
 
-	local fnName, nameStartLine, nameStartColumn, nameEndLine, nameEndColumn =
+	const fnNameParsed, nameStartLine, nameStartColumn, nameEndLine, nameEndColumn =
 		parseNameScalars("function name")
-	fnName = fnName or "%error-id%"
+
+
+	const fnName = fnNameParsed or "%error-id%"
+
 	const fnNameLocation = {
 		begin = vector.create(nameStartLine, nameStartColumn),
 		end_ = vector.create(nameEndLine, nameEndColumn),
 	}
 
-	const matchParenType = token_type
-	const matchParenLine, matchParenColumn = token_start_line, token_start_col
-	expectAndConsume(40, "function parameter list start")
+	const matchParenType = TokenType
+	const matchParenLine, matchParenColumn = TokenStartLine, TokenStartColumn
+
+	expectAndConsume(OpenParen, "function parameter list start")
 
 	const args = {} :: { Syntax.Binding }
 	local vararg = false
 	local varargAnnotation = nil :: Syntax.AstTypePack?
 
-	if token_type ~= 41 then
+	if TokenType ~= CloseParen then
 		vararg, _, varargAnnotation = parseBindingList(args, true)
 	end
 
-	expectMatchAndConsume(41, matchParenType, matchParenLine, matchParenColumn)
+	expectMatchAndConsume(CloseParen, matchParenType, matchParenLine, matchParenColumn)
 
-	local retTypes = parseOptionalReturnTypeImpl(nil)
+	local retTypes = parseOptionalReturnType(nil)
+
 	if not retTypes then
-		retTypes = emptyReturnTypePack(snapshot())
+		retTypes = emptyReturnTypePack(currentLocation())
 	end
 
 	const methodLocation = {
 		begin = vector.create(startLine, startColumn),
-		end_ = vector.create(prev_end_line, prev_end_col),
+		end_ = vector.create(PreviousEndLine, PreviousEndColumn),
 	}
 
 	if #args == 0 or args[1].name.value ~= "self" or args[1].annotation ~= nil then
@@ -4975,6 +5572,7 @@ const function parseDeclaredExternTypeMethodImpl(attributes: Syntax.Attrs): Synt
 
 	for i = 2, #args do
 		const arg = args[i]
+
 		table.insert(paramNames, { name = arg.name.value, location = arg.location })
 
 		if arg.annotation then
@@ -5022,27 +5620,29 @@ const function parseDeclaredExternTypeMethodImpl(attributes: Syntax.Attrs): Synt
 	} :: Syntax.AstDeclaredExternTypeProperty
 end
 
--- TableIndexer ::= `[' Type `]' `:' Type
-const function parseTableIndexerImpl(
+-- from Parser.cpp:parseTableIndexer
+const function parseTableIndexer(
 	access: Syntax.AstTableAccess,
 	accessLoc: Syntax.Location?,
 	beginType: number,
 	beginLine: number,
 	beginColumn: number
 ): (Syntax.AstTableIndexer, number, number, number, number)
-	const index = parseTypeImpl(false)
+	const index = parseType(false)
 
 	local indexerCloseLine, indexerCloseColumn = 0, 0
-	if expectMatchAndConsume(93, beginType, beginLine, beginColumn) then
-		indexerCloseLine, indexerCloseColumn = prev_start_line, prev_start_col
+
+	if expectMatchAndConsume(CloseBracket, beginType, beginLine, beginColumn) then
+		indexerCloseLine, indexerCloseColumn = PreviousStartLine, PreviousStartColumn
 	end
 
 	local colonLine, colonColumn = 0, 0
-	if expectAndConsume(58, "table field") then
-		colonLine, colonColumn = prev_start_line, prev_start_col
+
+	if expectAndConsume(Colon, "table field") then
+		colonLine, colonColumn = PreviousStartLine, PreviousStartColumn
 	end
 
-	const result = parseTypeImpl(false)
+	const result = parseType(false)
 	const beginPosition = vector.create(beginLine, beginColumn)
 
 	const node = {
@@ -5060,47 +5660,53 @@ const function parseTableIndexerImpl(
 	return node, indexerCloseLine, indexerCloseColumn, colonLine, colonColumn
 end
 
-const function parseDeclarationImpl(start: Syntax.Location, attributes: Syntax.Attrs): Syntax.AstStat
-	if #attributes ~= 0 and token_type ~= 299 then
+-- from Parser.cpp:parseDeclaration
+const function parseDeclaration(start: Syntax.Location, attributes: Syntax.Attrs): Syntax.AstStat
+	if #attributes ~= 0 and TokenType ~= ReservedFunction then
 		return reportStatError(
-			snapshot(),
+			currentLocation(),
 			{},
 			{},
 			"Expected a function type declaration after attribute, but got %s instead",
-			ToString(token_type, token_string, token_codepoint)
+			lexemeToString(TokenType, TokenString, TokenCodepoint)
 		)
 	end
 
-	if token_type == 299 then
+	if TokenType == ReservedFunction then
 		nextLexeme()
 
-		local globalName, nameStartLine, nameStartColumn, nameEndLine, nameEndColumn =
+		const globalNameParsed, nameStartLine, nameStartColumn, nameEndLine, nameEndColumn =
 			parseNameScalars("global function name")
-		globalName = globalName or "%error-id%"
+
+
+		const globalName = globalNameParsed or "%error-id%"
+
 		const globalNameLocation = {
 			begin = vector.create(nameStartLine, nameStartColumn),
 			end_ = vector.create(nameEndLine, nameEndColumn),
 		}
-		const generics, genericPacks = parseGenericTypeListImpl(false)
+		const generics, genericPacks = parseGenericTypeList(false)
 
-		const matchParenType = token_type
-		const matchParenLine, matchParenColumn = token_start_line, token_start_col
-		expectAndConsume(40, "global function declaration")
+		const matchParenType = TokenType
+		const matchParenLine, matchParenColumn = TokenStartLine, TokenStartColumn
+
+		expectAndConsume(OpenParen, "global function declaration")
 
 		const args = {} :: { Syntax.Binding }
 		local vararg = false
 		local varargLocation = nil :: Syntax.Location?
 		local varargAnnotation = nil :: Syntax.AstTypePack?
 
-		if token_type ~= 41 then
+		if TokenType ~= CloseParen then
 			vararg, varargLocation, varargAnnotation = parseBindingList(args, true)
 		end
 
-		expectMatchAndConsume(41, matchParenType, matchParenLine, matchParenColumn)
+		expectMatchAndConsume(CloseParen, matchParenType, matchParenLine, matchParenColumn)
 
-		local retTypes = parseOptionalReturnTypeImpl(nil)
-		const endStartLine, endStartColumn = token_start_line, token_start_col
-		const endLine, endColumn = token_end_line, token_end_col
+		local retTypes = parseOptionalReturnType(nil)
+		const endStartLine, endStartColumn = TokenStartLine, TokenStartColumn
+		const endLine, endColumn = TokenEndLine, TokenEndColumn
+
 		if not retTypes then
 			retTypes = emptyReturnTypePack({
 				begin = vector.create(endStartLine, endStartColumn),
@@ -5145,105 +5751,100 @@ const function parseDeclarationImpl(start: Syntax.Location, attributes: Syntax.A
 			varargLocation = varargLocation,
 			retTypes = retTypes,
 		} :: Syntax.AstStatDeclareFunction
-	elseif
-		token_type == 281
-		and (
-			if Flags.LuauDisallowExternClassInTypeDefinitions
-				then token_string == "extern"
-				else (
-					token_string == "extern"
-					or (
-						token_string == "class"
-						and (if Flags.LuauAllowGlobalDeclarationToBeCalledClass then next_type ~= 58 else true)
-					)
-				)
-		)
-	then
-		local foundExtern = false
+	elseif TokenType == Name and TokenString == "extern" then
+		nextLexeme()
 
-		if token_string == "extern" then
-			if not Flags.LuauDisallowExternClassInTypeDefinitions then
-				foundExtern = true
-			end
-
-			nextLexeme()
-
-			if token_type ~= 281 or token_string ~= "type" then
-				return reportStatError(
-					snapshot(),
-					{},
-					{},
-					"Expected `type` keyword after `extern`, but got %s instead",
-					ToString(token_type, token_string, token_codepoint)
-				)
-			end
+		if TokenType ~= Name then
+			return reportStatError(
+				currentLocation(),
+				{},
+				{},
+				"Expected `type` keyword after `extern`, but got %s instead",
+				lexemeToString(TokenType, TokenString, TokenCodepoint)
+			)
+		elseif TokenString ~= "type" then
+			return reportStatError(
+				currentLocation(),
+				{},
+				{},
+				"Expected `type` keyword after `extern`, but got %s instead",
+				TokenString
+			)
 		end
 
 		nextLexeme()
 
-		const typeStartLine, typeStartColumn = token_start_line, token_start_col
+		const typeStartLine, typeStartColumn = TokenStartLine, TokenStartColumn
 		local typeName = parseNameScalars("type name")
+
 		typeName = typeName or "%error-id%"
+
 		local superName = nil :: string?
 
-		if token_type == 281 and token_string == "extends" then
+		if TokenType == Name and TokenString == "extends" then
 			nextLexeme()
 			superName = parseNameScalars("supertype name")
 			superName = superName or "%error-id%"
 		end
 
-		if Flags.LuauDisallowExternClassInTypeDefinitions or foundExtern then
-			if token_type == 281 and token_string == "with" then
-				nextLexeme()
-			else
-				report(
-					snapshot(),
-					"Expected `with` keyword before listing properties of the external type, but got %s instead",
-					ToString(token_type, token_string, token_codepoint)
-				)
-			end
+		if TokenType ~= Name then
+			report(
+				currentLocation(),
+				"Expected `with` keyword before listing properties of the external type, but got %s instead",
+				lexemeToString(TokenType, TokenString, TokenCodepoint)
+			)
+		elseif TokenString ~= "with" then
+			report(
+				currentLocation(),
+				"Expected `with` keyword before listing properties of the external type, but got %s instead",
+				TokenString
+			)
+		else
+			nextLexeme()
 		end
 
 		const props = {} :: { Syntax.AstDeclaredExternTypeProperty }
 		local indexer = nil :: Syntax.AstTableIndexer?
 
-		while token_type ~= 296 and token_type ~= 0 do
+		while TokenType ~= ReservedEnd and TokenType ~= Eof do
 			local methodAttributes = {} :: Syntax.Attrs
 
-			if token_type == 284 or token_type == 285 then
+			if TokenType == Attribute or TokenType == AttributeOpen then
 				methodAttributes = parseAttributes()
 
-				if token_type ~= 299 then
+				if TokenType ~= ReservedFunction then
 					return reportStatError(
-						snapshot(),
+						currentLocation(),
 						{},
 						{},
 						"Expected a method type declaration after attribute, but got %s instead",
-						ToString(token_type, token_string, token_codepoint)
+						lexemeToString(TokenType, TokenString, TokenCodepoint)
 					)
 				end
 			end
 
-			if token_type == 299 then
-				table.insert(props, parseDeclaredExternTypeMethodImpl(methodAttributes))
-			elseif token_type == 91 then
-				const beginType = token_type
-				const beginLine, beginColumn = token_start_line, token_start_col
-				const beginEndLine, beginEndColumn = token_end_line, token_end_col
+			if TokenType == ReservedFunction then
+				table.insert(props, parseDeclaredExternTypeMethod(methodAttributes))
+			elseif TokenType == OpenBracket then
+				const beginType = TokenType
+				const beginLine, beginColumn = TokenStartLine, TokenStartColumn
+				const beginEndLine, beginEndColumn = TokenEndLine, TokenEndColumn
+
 				nextLexeme()
 
-				if (token_type == 278 or token_type == 279) and next_type == 93 then
+				if (TokenType == RawString or TokenType == QuotedString) and NextType == CloseBracket then
 					const beginLocation = {
 						begin = vector.create(beginLine, beginColumn),
 						end_ = vector.create(beginEndLine, beginEndColumn),
 					}
-					const nameLocation = snapshot()
-					const chars = parseCharArrayImpl()
-					const nameEnd = getprev()
+					const nameLocation = currentLocation()
+					const chars = parseCharArray()
+					const nameEnd = previousLocation()
 
-					expectMatchAndConsume(93, beginType, beginLine, beginColumn)
-					expectAndConsume(58, "property type annotation")
-					const propType = parseTypeImpl(true)
+					expectMatchAndConsume(CloseBracket, beginType, beginLine, beginColumn)
+					expectAndConsume(Colon, "property type annotation")
+
+					const propType = parseType(true)
 
 					if chars and string.find(chars, "\0", 1, true) == nil then
 						table.insert(
@@ -5262,38 +5863,41 @@ const function parseDeclarationImpl(start: Syntax.Location, attributes: Syntax.A
 						report(beginLocation, "String literal contains malformed escape sequence or \\0")
 					end
 				elseif indexer then
-					const badIndexer = parseTableIndexerImpl("ReadWrite", nil, beginType, beginLine, beginColumn)
+					const badIndexer = parseTableIndexer("ReadWrite", nil, beginType, beginLine, beginColumn)
+
 					report(badIndexer.location, "Cannot have more than one indexer on an extern type")
 				else
-					indexer = parseTableIndexerImpl("ReadWrite", nil, beginType, beginLine, beginColumn)
+					indexer = parseTableIndexer("ReadWrite", nil, beginType, beginLine, beginColumn)
 				end
 			else
 				local access: Syntax.AstTableAccess = "ReadWrite"
 				local accessLocation = nil :: Syntax.Location?
 
-				if token_type == 281 and next_type ~= 58 then
-					if token_string == "read" then
+				if TokenType == Name and NextType ~= Colon then
+					if TokenString == "read" then
 						access = "Read"
-						accessLocation = snapshot()
+						accessLocation = currentLocation()
 						nextLexeme()
-					elseif token_string == "write" then
+					elseif TokenString == "write" then
 						access = "Write"
-						accessLocation = snapshot()
+						accessLocation = currentLocation()
 						nextLexeme()
 					else
-						report(snapshot(), "Expected blank or 'read' or 'write' attribute, got '%s'", token_string or "")
+						report(currentLocation(), "Expected blank or 'read' or 'write' attribute, got '%s'", TokenString or "")
 						nextLexeme()
 					end
 				end
 
-				const propStart = snapshot()
-				const propName = parseNameOptImpl("property name")
+				const propStart = currentLocation()
+				const propName = parseNameOpt("property name")
+
 				if not propName then
 					break
 				end
 
-				expectAndConsume(58, "property type annotation")
-				const propType = parseTypeImpl(true)
+				expectAndConsume(Colon, "property type annotation")
+
+				const propType = parseType(true)
 
 				table.insert(
 					props,
@@ -5312,14 +5916,11 @@ const function parseDeclarationImpl(start: Syntax.Location, attributes: Syntax.A
 					props[#props].location.begin = accessLocation.begin
 				end
 			end
-
-			if token_type == 44 or token_type == 59 then
-				nextLexeme()
-			end
 		end
 
-		const typeEndLine, typeEndColumn = token_end_line, token_end_col
-		expectAndConsume(296, "extern type")
+		const typeEndLine, typeEndColumn = TokenEndLine, TokenEndColumn
+
+		nextLexeme()
 
 		return {
 			kind = "StatDeclareExternType",
@@ -5334,10 +5935,12 @@ const function parseDeclarationImpl(start: Syntax.Location, attributes: Syntax.A
 		} :: Syntax.AstStatDeclareExternType
 	end
 
-	const globalName = parseNameOptImpl("global variable name")
+	const globalName = parseNameOpt("global variable name")
+
 	if globalName then
-		expectAndConsume(58, "global variable declaration")
-		const type_ = parseTypeImpl(true)
+		expectAndConsume(Colon, "global variable declaration")
+
+		const type_ = parseType(true)
 
 		return {
 			kind = "StatDeclareGlobal",
@@ -5351,84 +5954,77 @@ const function parseDeclarationImpl(start: Syntax.Location, attributes: Syntax.A
 	return reportStatError(start, {}, {}, "declare must be followed by an identifier, 'function', or 'extern type'")
 end
 
--- attributes local function Name funcbody
--- attributes function funcname funcbody
--- attributes `declare function' Name`(' [parlist] `)' [`:` Type]
--- declare Name '{' Name ':' attributes `(' [parlist] `)' [`:` Type] '}'
-const function parseAttributeStatImpl(): Syntax.AstStat
+-- from Parser.cpp:parseAttributeStat
+const function parseAttributeStat(): Syntax.AstStat
 	const attributes, attributeStartLocation, cstAttrLists = parseAttributes()
-	const type_ = token_type
+	const type_ = TokenType
 
-	if type_ == 299 then
-		return parseFunctionStatImpl(attributes, attributeStartLocation, cstAttrLists)
-	elseif type_ == 302 then
-		const keywordLocation = snapshot()
-		return parseLocalImpl(
-			attributeStartLocation or keywordLocation,
+	if type_ == ReservedFunction then
+		return parseFunctionStat(attributes, attributeStartLocation, cstAttrLists)
+	elseif type_ == ReservedLocal then
+		const keywordLocation = currentLocation()
+
+		return parseLocal(
+			attributeStartLocation,
 			keywordLocation.begin,
 			attributes,
 			cstAttrLists,
 			false
 		)
-	elseif type_ == 281 and token_string == "const" then
-		const keywordLocation = snapshot()
+	elseif type_ == Name and TokenString == "const" then
+		const keywordLocation = currentLocation()
+
 		nextLexeme()
-		return parseLocalImpl(
-			attributeStartLocation or keywordLocation,
+
+		return parseLocal(
+			attributeStartLocation,
 			keywordLocation.begin,
 			attributes,
 			cstAttrLists,
 			true
 		)
-	elseif Flags.LuauExportValueSyntax and type_ == 281 and token_string == "export" then
-		const keywordLocation = snapshot()
+	elseif type_ == Name and TokenString == "export" then
+		const keywordLocation = currentLocation()
+
 		nextLexeme()
-		return parseExportValueImpl(
-			attributeStartLocation or keywordLocation,
+
+		return parseExportValue(
+			attributeStartLocation,
 			keywordLocation.begin,
 			attributes,
 			cstAttrLists
 		)
-	elseif options.allowDeclarationSyntax and type_ == 281 and token_string == "declare" then
-		const expr = parsePrimaryExprImpl(true)
-		return parseDeclarationImpl(expr.location, attributes)
+	elseif Options.allowDeclarationSyntax and type_ == Name and TokenString == "declare" then
+		const expr = parsePrimaryExpr(true)
+
+		return parseDeclaration(expr.location, attributes)
 	end
 
 	return reportStatError(
-		snapshot(),
+		currentLocation(),
 		{},
 		{},
 		"Expected 'function', 'local function', 'const function', 'declare function' or a function type declaration after attribute, but got %s instead",
-		ToString(token_type, token_string, token_codepoint)
+		lexemeToString(TokenType, TokenString, TokenCodepoint)
 	)
 end
 
--- return [explist]
-const function parseReturnImpl(): Syntax.AstStatReturn
-	const startLine, startColumn = token_start_line, token_start_col
-	const startEndLine, startEndColumn = token_end_line, token_end_col
+-- from Parser.cpp:parseReturn
+const function parseReturn(): Syntax.AstStatReturn
+	const startLine, startColumn = TokenStartLine, TokenStartColumn
+	const startEndLine, startEndColumn = TokenEndLine, TokenEndColumn
+
 	nextLexeme()
 
-	if Flags.LuauExportValueSyntax and #functionStack == 1 then
-		for _, exportLocation in declaredExportBindings do
-			report(
-				exportLocation,
-				"Exporting values is not compatible with top-level return (export/return conflict)"
-			)
-			break
-		end
-
-		hasModuleReturn = true
-	end
-
 	const list: { Syntax.AstExpr } = {}
-	const commaPositions: { Syntax.Position }? = if storeCstData then {} else nil
+	const commaPositions: { Syntax.Position }? = if StoreCstData then {} else nil
 
-	if not BlockFollow[token_type] and token_type ~= 59 then
-		parseExprListImpl(list, commaPositions)
+	if not BlockFollow[TokenType] and TokenType ~= Semicolon then
+		parseExprList(list, commaPositions)
 	end
 
 	local end_: Syntax.Position = vector.create(startEndLine, startEndColumn)
+
 	if #list > 0 then
 		end_ = list[#list].location.end_
 	end
@@ -5449,40 +6045,56 @@ const function parseReturnImpl(): Syntax.AstStatReturn
 		}
 	end
 
+	if #FunctionStack == 1 then
+		if next(DeclaredExportBindings) ~= nil then
+			report(
+				node.location,
+				"Exporting values is not compatible with top-level return (export/return conflict)"
+			)
+		end
+
+		HasModuleReturn = true
+	end
+
 	return node
 end
 
--- type function Name `(' arglist `)' `=' funcbody `end'
-const function parseTypeFunctionImpl(
+-- from Parser.cpp:parseTypeFunction
+const function parseTypeFunction(
 	start: Syntax.Location,
 	exported: boolean,
 	typeKeywordLine: number,
 	typeKeywordColumn: number
 ): Syntax.AstStatTypeFunction
-	const matchFunctionType = token_type
-	const matchFunctionLine, matchFunctionColumn = token_start_line, token_start_col
-	const matchFunctionEndLine, matchFunctionEndColumn = token_end_line, token_end_col
+	const matchFunctionType = TokenType
+	const matchFunctionLine, matchFunctionColumn = TokenStartLine, TokenStartColumn
+	const matchFunctionEndLine, matchFunctionEndColumn = TokenEndLine, TokenEndColumn
+
 	nextLexeme()
 
-	const errorsAtStart = #parseErrors
+	const errorsAtStart = #ParseErrors
 
-	-- parse the name of the type function
-	const fnNameOpt = parseNameOptImpl("type function name")
+	const fnNameOpt = parseNameOpt("type function name")
 	local fnName = fnNameOpt :: Syntax.Binding
 
 	if fnName == nil then
 		fnName = {
 			name = { value = "%error-id%" },
-			location = snapshot(),
+			location = currentLocation(),
 		} :: Syntax.Binding
 	end
 
-	matchRecovery[296] += 1
+	MatchRecoveryStopOnToken[ReservedEnd] += 1
 
-	const oldTypeFunctionDepth = typeFunctionDepth
-	typeFunctionDepth = #functionStack
+	const oldTypeFunctionDepth = TypeFunctionDepth
 
-	const body = parseFunctionBodyImpl(
+	TypeFunctionDepth = #FunctionStack
+
+	const oldInClassMethodBody = InClassMethodBody
+
+	InClassMethodBody = false
+
+	const body = parseFunctionBody(
 		false,
 		matchFunctionType,
 		matchFunctionLine,
@@ -5497,10 +6109,11 @@ const function parseTypeFunctionImpl(
 		false
 	)
 
-	typeFunctionDepth = oldTypeFunctionDepth
-	matchRecovery[296] -= 1
+	TypeFunctionDepth = oldTypeFunctionDepth
+	InClassMethodBody = oldInClassMethodBody
+	MatchRecoveryStopOnToken[ReservedEnd] -= 1
 
-	const hasErrors = #parseErrors > errorsAtStart
+	const hasErrors = #ParseErrors > errorsAtStart
 
 	const node = {
 		kind = "StatTypeFunction",
@@ -5515,7 +6128,7 @@ const function parseTypeFunctionImpl(
 		hasErrors = hasErrors,
 	} :: Syntax.AstStatTypeFunction
 
-	if storeCstData then
+	if StoreCstData then
 		node.cstNode = {
 			kind = "CstStatTypeFunction",
 			typeKeywordPosition = vector.create(typeKeywordLine, typeKeywordColumn),
@@ -5526,48 +6139,43 @@ const function parseTypeFunctionImpl(
 	return node
 end
 
--- type Name [`<' varlist `>'] `=' Type
-const function parseTypeAliasImpl(
+-- from Parser.cpp:parseTypeAlias
+const function parseTypeAlias(
 	start: Syntax.Location,
 	exported: boolean,
 	typeKeywordLine: number,
 	typeKeywordColumn: number
 ): Syntax.AstStatTypeAlias | Syntax.AstStatTypeFunction
-	-- parsing a type function
-	if token_type == 299 then
-		return parseTypeFunctionImpl(start, exported, typeKeywordLine, typeKeywordColumn)
+	if TokenType == ReservedFunction then
+		return parseTypeFunction(start, exported, typeKeywordLine, typeKeywordColumn)
 	end
 
-	-- parsing a type alias
-
-	-- note: `type` token is already parsed for us, so we just need to parse the rest
-
-	const nameOpt = parseNameOptImpl("type name")
+	const nameOpt = parseNameOpt("type name")
 	local name = nameOpt :: Syntax.Binding
 
-	-- Use error name if the name is missing
 	if not name then
 		name = {
 			name = { value = "%error-id%" },
-			location = snapshot(),
+			location = currentLocation(),
 		} :: Syntax.Binding
 	end
 
-	const genericsCommaPos: { Syntax.Position }? = if storeCstData then {} else nil
-	const genericsClosePos: { Syntax.Position }? = if storeCstData then { vector.create(0, 0) } else nil
-	const genericsOpenPos: { Syntax.Position }? = if storeCstData then { vector.create(0, 0) } else nil
+	const genericsCommaPos: { Syntax.Position }? = if StoreCstData then {} else nil
+	const genericsClosePos: { Syntax.Position }? = if StoreCstData then { vector.create(0, 0) } else nil
+	const genericsOpenPos: { Syntax.Position }? = if StoreCstData then { vector.create(0, 0) } else nil
 
 	const generics, genericPacks =
-		parseGenericTypeListImpl(true, genericsOpenPos, genericsCommaPos, genericsClosePos)
+		parseGenericTypeList(true, genericsOpenPos, genericsCommaPos, genericsClosePos)
 
-	local equalsPosition: Syntax.Position? = if storeCstData then vector.create(0, 0) else nil
-	if expectAndConsume(61, "type alias") then
+	local equalsPosition: Syntax.Position? = if StoreCstData then vector.create(0, 0) else nil
+
+	if expectAndConsume(Assign, "type alias") then
 		if equalsPosition then
-			equalsPosition = vector.create(prev_start_line, prev_start_col)
+			equalsPosition = vector.create(PreviousStartLine, PreviousStartColumn)
 		end
 	end
 
-	const type_ = parseTypeImpl()
+	const type_ = parseType()
 
 	const node = {
 		kind = "StatTypeAlias",
@@ -5594,40 +6202,41 @@ const function parseTypeAliasImpl(
 	return node
 end
 
--- varlist `=' explist
-const function parseAssignmentImpl(initial: Syntax.AstExpr): Syntax.AstStatAssign
+-- from Parser.cpp:parseAssignment
+const function parseAssignment(initial: Syntax.AstExpr): Syntax.AstStatAssign
 	if not isExprLValue(initial) then
-		initial = if Flags.LuauExportValueSyntax
-			then reportLValueError(initial)
-			else reportExprError(initial.location, { initial }, "Assigned expression must be a variable or a field")
+		initial = reportLValueError(initial)
 	end
 
-	const vars: { Syntax.AstExpr } = { initial }
-	const varsCommaPositions: { Syntax.Position }? = if storeCstData then {} else nil
+	const vars = { initial }
+	const varsCommaPositions: { Syntax.Position }? = if StoreCstData then {} else nil
 
-	while token_type == 44 do
+	while TokenType == Comma do
 		if varsCommaPositions then
-			table.insert(varsCommaPositions, vector.create(token_start_line, token_start_col))
+			table.insert(varsCommaPositions, vector.create(TokenStartLine, TokenStartColumn))
 		end
+
 		nextLexeme()
 
-		local expr = parsePrimaryExprImpl(true)
+		local expr = parsePrimaryExpr(true)
+
 		if not isExprLValue(expr) then
-			expr = if Flags.LuauExportValueSyntax
-				then reportLValueError(expr)
-				else reportExprError(expr.location, { expr }, "Assigned expression must be a variable or a field")
+			expr = reportLValueError(expr)
 		end
+
 		table.insert(vars, expr)
 	end
 
 	local equalsLine, equalsColumn = 0, 0
-	if expectAndConsume(61, "assignment") then
-		equalsLine, equalsColumn = prev_start_line, prev_start_col
+
+	if expectAndConsume(Assign, "assignment") then
+		equalsLine, equalsColumn = PreviousStartLine, PreviousStartColumn
 	end
 
 	const values: { Syntax.AstExpr } = {}
-	const valuesCommaPositions: { Syntax.Position }? = if storeCstData then {} else nil
-	parseExprListImpl(values, valuesCommaPositions)
+	const valuesCommaPositions: { Syntax.Position }? = if StoreCstData then {} else nil
+
+	parseExprList(values, valuesCommaPositions)
 
 	const end_ = values[#values].location
 
@@ -5650,18 +6259,17 @@ const function parseAssignmentImpl(initial: Syntax.AstExpr): Syntax.AstStatAssig
 	return node
 end
 
--- var [`+=' | `-=' | `*=' | `/=' | `%=' | `^=' | `..='] exp
-const function parseCompoundAssignmentImpl(initial: Syntax.AstExpr, op: number): Syntax.AstStatCompoundAssign
+-- from Parser.cpp:parseCompoundAssignment
+const function parseCompoundAssignment(initial: Syntax.AstExpr, op: number): Syntax.AstStatCompoundAssign
 	if not isExprLValue(initial) then
-		initial = if Flags.LuauExportValueSyntax
-			then reportLValueError(initial)
-			else reportExprError(initial.location, { initial }, "Assigned expression must be a variable or a field")
+		initial = reportLValueError(initial)
 	end
 
-	const opLine, opColumn = token_start_line, token_start_col
+	const opLine, opColumn = TokenStartLine, TokenStartColumn
+
 	nextLexeme()
 
-	const value = ParserFunctions.parseExpr()
+	const value = Parser.parseExpr()
 
 	const node = {
 		kind = "StatCompoundAssign",
@@ -5671,7 +6279,7 @@ const function parseCompoundAssignmentImpl(initial: Syntax.AstExpr, op: number):
 		value = value,
 	} :: Syntax.AstStatCompoundAssign
 
-	if storeCstData then
+	if StoreCstData then
 		node.cstNode = {
 			kind = "CstStatCompoundAssign",
 			opPosition = vector.create(opLine, opColumn),
@@ -5681,8 +6289,8 @@ const function parseCompoundAssignmentImpl(initial: Syntax.AstExpr, op: number):
 	return node
 end
 
--- TypeList ::= Type [`,' TypeList] | ...Type
-const function parseTypeListImpl(
+-- from Parser.cpp:parseTypeList
+const function parseTypeList(
 	result: { Syntax.AstType },
 	resultNames: { Syntax.AstArgumentName | boolean },
 	commaPositions: { Syntax.Position }?,
@@ -5690,129 +6298,134 @@ const function parseTypeListImpl(
 ): Syntax.AstTypePack?
 	while true do
 		if shouldParseTypePack() then
-			return parseTypePackImpl()
+			return parseTypePack()
 		end
 
-		if token_type == 281 and next_type == 58 then
-			-- Fill in previous argument names with empty slots
+		if TokenType == Name and NextType == Colon then
 			while #resultNames < #result do
 				table.insert(resultNames, false)
+
 				if nameColonPositions then
 					table.insert(nameColonPositions, false)
 				end
 			end
 
 			const name = {
-				name = token_string :: string,
-				location = snapshot(),
+				name = TokenString :: string,
+				location = currentLocation(),
 			}
 
 			table.insert(resultNames, name)
 			nextLexeme()
 
 			if nameColonPositions then
-				table.insert(nameColonPositions, vector.create(token_start_line, token_start_col))
+				table.insert(nameColonPositions, vector.create(TokenStartLine, TokenStartColumn))
 			end
 
-			expectAndConsume(58)
+			expectAndConsume(Colon)
 		elseif #resultNames > 0 then
-			-- If we have a type with named arguments, provide elements for all types
 			table.insert(resultNames, false)
+
 			if nameColonPositions then
 				table.insert(nameColonPositions, false)
 			end
 		end
 
-		table.insert(result, parseTypeImpl(false))
+		table.insert(result, parseType(false))
 
-		if token_type ~= 44 then
+		if TokenType ~= Comma then
 			break
 		end
 
 		if commaPositions then
-			table.insert(commaPositions, vector.create(token_start_line, token_start_col))
+			table.insert(commaPositions, vector.create(TokenStartLine, TokenStartColumn))
 		end
+
 		nextLexeme()
 
-		if token_type == 41 then
-			report(snapshot(), "Expected type after ',' but got ')' instead")
+		if TokenType == CloseParen then
+			report(currentLocation(), "Expected type after ',' but got ')' instead")
 
 			break
 		end
 	end
+
 	return nil
 end
 
--- TableProp ::= Name `:' Type
--- TablePropOrIndexer ::= TableProp | TableIndexer
--- PropList ::= TablePropOrIndexer {fieldsep TablePropOrIndexer} [fieldsep]
--- TableType ::= `{' PropList `}'
-const function parseTableTypeImpl(inDeclarationContext: boolean): Syntax.AstTypeTable
+-- from Parser.cpp:parseTableType
+const function parseTableType(inDeclarationContext: boolean): Syntax.AstTypeTable
 	incrementRecursionCounter("type annotation")
 
 	const props: { Syntax.AstTableProp } = {}
-	const cstItems: { Syntax.CstTypeTableItem }? = if storeCstData then {} else nil
+	const cstItems: { Syntax.CstTypeTableItem }? = if StoreCstData then {} else nil
 	local indexer: Syntax.AstTableIndexer? = nil
 
-	const startLine, startColumn = token_start_line, token_start_col
-	const matchBraceType = token_type
-	const matchBraceLine, matchBraceColumn = token_start_line, token_start_col
-	expectAndConsume(123, "table type")
+	const startLine, startColumn = TokenStartLine, TokenStartColumn
+	const matchBraceType = TokenType
+	const matchBraceLine, matchBraceColumn = TokenStartLine, TokenStartColumn
+
+	expectAndConsume(OpenBrace, "table type")
 
 	local isArray = false
 
-	while token_type ~= 125 do
+	while TokenType ~= CloseBrace do
 		local access: Syntax.AstTableAccess = "ReadWrite"
 		local accessLoc: Syntax.Location? = nil
 
-		if token_type == 281 and next_type ~= 58 then
-			if token_string == "read" then
-				accessLoc = snapshot()
+		if TokenType == Name and NextType ~= Colon then
+			if TokenString == "read" then
+				accessLoc = currentLocation()
 				access = "Read"
 				nextLexeme()
-			elseif token_string == "write" then
-				accessLoc = snapshot()
+			elseif TokenString == "write" then
+				accessLoc = currentLocation()
 				access = "Write"
 				nextLexeme()
 			end
 		end
 
-		if token_type == 91 then
-			const beginType = token_type
-			const beginLine, beginColumn = token_start_line, token_start_col
-			const beginEndLine, beginEndColumn = token_end_line, token_end_col
+		if TokenType == OpenBracket then
+			const beginType = TokenType
+			const beginLine, beginColumn = TokenStartLine, TokenStartColumn
+			const beginEndLine, beginEndColumn = TokenEndLine, TokenEndColumn
+
 			nextLexeme()
 
-			if (token_type == 278 or token_type == 279) and next_type == 93 then
+			if (TokenType == RawString or TokenType == QuotedString) and NextType == CloseBracket then
 				const beginLocation = {
 					begin = vector.create(beginLine, beginColumn),
 					end_ = vector.create(beginEndLine, beginEndColumn),
 				}
 				local style = 0
 				local depth = 0
-				if storeCstData then
+
+				if StoreCstData then
 					style, depth = extractStringDetails()
 				end
 
-				const stringLine, stringColumn = token_start_line, token_start_col
+				const stringLine, stringColumn = TokenStartLine, TokenStartColumn
 				local sourceString: string? = nil
-				if storeCstData then
-					sourceString = token_string
+
+				if StoreCstData then
+					sourceString = TokenString
 				end
 
-				const chars = parseCharArrayImpl()
+				const chars = parseCharArray()
 
 				local indexerCloseLine, indexerCloseColumn = 0, 0
-				if expectMatchAndConsume(93, beginType, beginLine, beginColumn) then
-					indexerCloseLine, indexerCloseColumn = prev_start_line, prev_start_col
+
+				if expectMatchAndConsume(CloseBracket, beginType, beginLine, beginColumn) then
+					indexerCloseLine, indexerCloseColumn = PreviousStartLine, PreviousStartColumn
 				end
 
 				local colonLine, colonColumn = 0, 0
-				if expectAndConsume(58, "table field") then
-					colonLine, colonColumn = prev_start_line, prev_start_col
+
+				if expectAndConsume(Colon, "table field") then
+					colonLine, colonColumn = PreviousStartLine, PreviousStartColumn
 				end
 
-				const type_ = parseTypeImpl()
+				const type_ = parseType()
 
 				if chars and string.find(chars, "\0", 1, true) == nil then
 					table.insert(
@@ -5855,15 +6468,18 @@ const function parseTableTypeImpl(inDeclarationContext: boolean): Syntax.AstType
 				end
 			else
 				if indexer then
-					const badIndexerRes = parseTableIndexerImpl(access, accessLoc, beginType, beginLine, beginColumn)
+					const badIndexerRes = parseTableIndexer(access, accessLoc, beginType, beginLine, beginColumn)
+
 					report(badIndexerRes.location, "Cannot have more than one table indexer")
 				else
 					const idxNode, indexerCloseLine, indexerCloseColumn, colonLine, colonColumn =
-						parseTableIndexerImpl(access, accessLoc, beginType, beginLine, beginColumn)
+						parseTableIndexer(access, accessLoc, beginType, beginLine, beginColumn)
+
 					indexer = idxNode
 
 					if cstItems then
 						const separator = tableSeparator()
+
 						table.insert(
 							cstItems,
 							{
@@ -5879,16 +6495,18 @@ const function parseTableTypeImpl(inDeclarationContext: boolean): Syntax.AstType
 					end
 				end
 			end
-		elseif #props == 0 and not indexer and not (token_type == 281 and next_type == 58) then
-			const type_ = parseTypeImpl()
+		elseif #props == 0 and not indexer and not (TokenType == Name and NextType == Colon) then
+			const type_ = parseType()
+
 			isArray = true
 
-			-- array-like table type: {T} desugars into {[number]: T}
+			const nullTypePosition = vector.create(startLine, startColumn)
+			const nullTypeLocation = { begin = nullTypePosition, end_ = nullTypePosition }
 			const index = {
 				kind = "TypeReference",
-				location = type_.location,
+				location = nullTypeLocation,
 				name = "number",
-				nameLocation = type_.location,
+				nameLocation = nullTypeLocation,
 				hasParameterList = false,
 				parameters = EmptyArray :: { Syntax.AstTypeOrPack },
 			} :: Syntax.AstTypeReference
@@ -5901,19 +6519,22 @@ const function parseTableTypeImpl(inDeclarationContext: boolean): Syntax.AstType
 				access = access,
 				accessLocation = accessLoc,
 			} :: Syntax.AstTableIndexer
+
 			break
 		else
-			const nameOpt = parseNameOptImpl("table field")
+			const nameOpt = parseNameOpt("table field")
+
 			if not nameOpt then
 				break
 			end
 
 			local colonLine, colonColumn = 0, 0
-			if expectAndConsume(58, "table field") then
-				colonLine, colonColumn = prev_start_line, prev_start_col
+
+			if expectAndConsume(Colon, "table field") then
+				colonLine, colonColumn = PreviousStartLine, PreviousStartColumn
 			end
 
-			const type_ = parseTypeImpl(inDeclarationContext)
+			const type_ = parseType(inDeclarationContext)
 
 			table.insert(
 				props,
@@ -5929,6 +6550,7 @@ const function parseTableTypeImpl(inDeclarationContext: boolean): Syntax.AstType
 
 			if cstItems then
 				const separator = tableSeparator()
+
 				table.insert(
 					cstItems,
 					{
@@ -5941,24 +6563,25 @@ const function parseTableTypeImpl(inDeclarationContext: boolean): Syntax.AstType
 			end
 		end
 
-		if token_type == 44 or token_type == 59 then
+		if TokenType == Comma or TokenType == Semicolon then
 			nextLexeme()
-		elseif token_type ~= 125 then
+		elseif TokenType ~= CloseBrace then
 			break
 		end
 	end
 
-	local endLine, endColumn = token_end_line, token_end_col
+	local endLine, endColumn = TokenEndLine, TokenEndColumn
+
 	if
 		not expectMatchAndConsume(
-			125,
+			CloseBrace,
 			matchBraceType,
 			matchBraceLine,
 			matchBraceColumn,
 			true
 		)
 	then
-		endLine, endColumn = prev_end_line, prev_end_col
+		endLine, endColumn = PreviousEndLine, PreviousEndColumn
 	end
 
 	const node = {
@@ -5982,7 +6605,8 @@ const function parseTableTypeImpl(inDeclarationContext: boolean): Syntax.AstType
 	return node
 end
 
-const function parseFunctionTypeTailImpl(
+-- from Parser.cpp:parseFunctionTypeTail
+const function parseFunctionTypeTail(
 	beginType: number,
 	beginLocation: Syntax.Location,
 	attributes: Syntax.Attrs,
@@ -5994,16 +6618,14 @@ const function parseFunctionTypeTailImpl(
 ): Syntax.AstType
 	incrementRecursionCounter("type annotation")
 
-	if token_type == 58 then
-		report(snapshot(), "Return types in function type annotations are written after '->' instead of ':'")
+	if TokenType == Colon then
+		report(currentLocation(), "Return types in function type annotations are written after '->' instead of ':'")
 
 		nextLexeme()
-
-		-- Users occasionally write '()' as the 'unit' type when they actually want to use 'nil', here we'll try to give a more specific error
-	elseif token_type ~= 263 and #generics == 0 and #genericPacks == 0 and #params == 0 then
+	elseif TokenType ~= SkinnyArrow and #generics == 0 and #genericPacks == 0 and #params == 0 then
 		report({
 			begin = beginLocation.begin,
-			end_ = vector.create(prev_end_line, prev_end_col),
+			end_ = vector.create(PreviousEndLine, PreviousEndColumn),
 		}, "Expected '->' after '()' when parsing function type; did you mean 'nil'?")
 
 		return {
@@ -6015,10 +6637,10 @@ const function parseFunctionTypeTailImpl(
 			parameters = EmptyArray :: { Syntax.AstTypeOrPack },
 		} :: Syntax.AstTypeReference
 	else
-		expectAndConsume(263, "function type")
+		expectAndConsume(SkinnyArrow, "function type")
 	end
 
-	const returnType = ParserFunctions.parseReturnType()
+	const returnType = Parser.parseReturnType()
 
 	return {
 		kind = "TypeFunction",
@@ -6038,69 +6660,69 @@ const function parseFunctionTypeTailImpl(
 	}
 end
 
--- ReturnType ::= Type | `(' TypeList `)'
--- FunctionType ::= [`<' varlist `>'] `(' [TypeList] `)' `->` ReturnType
-const function parseFunctionTypeImpl(
+-- from Parser.cpp:parseFunctionType
+const function parseFunctionType(
 allowPack: boolean, attributes: Syntax.Attrs
 ): (Syntax.AstType?, Syntax.AstTypePack?)
 	incrementRecursionCounter("type annotation")
 
-	local forceFunctionType = (token_type == 60)
-	const beginType = token_type
+	local forceFunctionType = (TokenType == Less)
+	const beginType = TokenType
 	const beginLocation = {
-		begin = vector.create(token_start_line, token_start_col),
-		end_ = vector.create(token_end_line, token_end_col),
+		begin = vector.create(TokenStartLine, TokenStartColumn),
+		end_ = vector.create(TokenEndLine, TokenEndColumn),
 	}
 
-	const openGenPos: { Syntax.Position }? = if storeCstData then { vector.create(0, 0) } else nil
-	const genCommaPos: { Syntax.Position }? = if storeCstData then {} else nil
-	const closeGenPos: { Syntax.Position }? = if storeCstData then { vector.create(0, 0) } else nil
+	const openGenPos: { Syntax.Position }? = if StoreCstData then { vector.create(0, 0) } else nil
+	const genCommaPos: { Syntax.Position }? = if StoreCstData then {} else nil
+	const closeGenPos: { Syntax.Position }? = if StoreCstData then { vector.create(0, 0) } else nil
 
-	const generics, genericPacks = parseGenericTypeListImpl(false, openGenPos, genCommaPos, closeGenPos)
+	const generics, genericPacks = parseGenericTypeList(false, openGenPos, genCommaPos, closeGenPos)
 
-	const paramStartType = token_type
-	const paramStartLine, paramStartColumn = token_start_line, token_start_col
-	const openArgsFound = expectAndConsume(40, "function parameters")
-	const openArgsPosition = if storeCstData
+	const paramStartType = TokenType
+	const paramStartLine, paramStartColumn = TokenStartLine, TokenStartColumn
+	const openArgsFound = expectAndConsume(OpenParen, "function parameters")
+	const openArgsPosition = if StoreCstData
 		then if openArgsFound
 			then vector.create(paramStartLine, paramStartColumn)
 			else vector.create(0, 0)
 		else nil
 
-	matchRecovery[263] += 1
+	MatchRecoveryStopOnToken[SkinnyArrow] += 1
 
 	local params = EmptyArray :: { Syntax.AstType }
 	local names = EmptyArray :: { Syntax.AstArgumentName | boolean }
-	const argCommaPos: { Syntax.Position }? = if storeCstData then {} else nil
-	const nameColonPos: { Syntax.Position | boolean }? = if storeCstData then {} else nil
+	const argCommaPos: { Syntax.Position }? = if StoreCstData then {} else nil
+	const nameColonPos: { Syntax.Position | boolean }? = if StoreCstData then {} else nil
 
 	local varargAnnotation: Syntax.AstTypePack? = nil
 
-	if token_type ~= 41 then
+	if TokenType ~= CloseParen then
 		params = {}
 		names = {}
-		varargAnnotation = parseTypeListImpl(params, names, argCommaPos, nameColonPos)
+		varargAnnotation = parseTypeList(params, names, argCommaPos, nameColonPos)
 	end
 
-	const closeArgsStartLine, closeArgsStartColumn = token_start_line, token_start_col
-	const closeArgsEndLine, closeArgsEndColumn = token_end_line, token_end_col
-	local closeArgsPosition: Syntax.Position? = if storeCstData then vector.create(0, 0) else nil
-	if expectMatchAndConsume(41, paramStartType, paramStartLine, paramStartColumn, true) then
+	const closeArgsStartLine, closeArgsStartColumn = TokenStartLine, TokenStartColumn
+	const closeArgsEndLine, closeArgsEndColumn = TokenEndLine, TokenEndColumn
+	local closeArgsPosition: Syntax.Position? = if StoreCstData then vector.create(0, 0) else nil
+
+	if expectMatchAndConsume(CloseParen, paramStartType, paramStartLine, paramStartColumn, true) then
 		if closeArgsPosition then
 			closeArgsPosition = vector.create(closeArgsStartLine, closeArgsStartColumn)
 		end
 	end
 
-	matchRecovery[263] -= 1
+	MatchRecoveryStopOnToken[SkinnyArrow] -= 1
 
 	const paramTypes = params
+
 	if #names > 0 then
 		forceFunctionType = true
 	end
 
-	const returnTypeIntroducer = (token_type == 263 or token_type == 58)
+	const returnTypeIntroducer = (TokenType == SkinnyArrow or TokenType == Colon)
 
-	-- ot a function at all. Just a parenthesized type. Or maybe a type pack with a single element
 	if #params == 1 and not varargAnnotation and not forceFunctionType and not returnTypeIntroducer then
 		if allowPack then
 			const node = {
@@ -6161,8 +6783,8 @@ allowPack: boolean, attributes: Syntax.Attrs
 	end
 
 	const returnArrowPosition =
-		if storeCstData then vector.create(token_start_line, token_start_col) else nil
-	const node = parseFunctionTypeTailImpl(
+		if StoreCstData then vector.create(TokenStartLine, TokenStartColumn) else nil
+	const node = parseFunctionTypeTail(
 		beginType,
 		beginLocation,
 		attributes,
@@ -6200,71 +6822,70 @@ allowPack: boolean, attributes: Syntax.Attrs
 	return node, nil
 end
 
+-- from Parser.cpp:checkUnaryConfusables
 const function checkUnaryConfusables(): number?
-	-- early-out: need to check if this is a possible confusable quickly
-	if token_type ~= 33 then
+	if TokenType ~= Bang then
 		return nil
 	end
 
-	report(snapshot(), "Unexpected '!'; did you mean 'not'?")
+	report(currentLocation(), "Unexpected '!'; did you mean 'not'?")
 
-	return 0 -- UnaryOp.Not
+	return 0
 end
 
+-- from Parser.cpp:checkBinaryConfusables
 const function checkBinaryConfusables(limit: number): number?
-	const currentType = token_type
+	const currentType = TokenType
 
-	-- arly-out: need to check if this is a possible confusable quickly
-	if currentType ~= 38 and currentType ~= 124 and currentType ~= 33 then
+	if currentType ~= Ampersand and currentType ~= Pipe and currentType ~= Bang then
 		return nil
 	end
 
-	-- slow path: possible confusable
-	const startLine, startColumn = token_start_line, token_start_col
-	const endLine, endColumn = token_end_line, token_end_col
+	const startLine, startColumn = TokenStartLine, TokenStartColumn
+	const endLine, endColumn = TokenEndLine, TokenEndColumn
 
 	if
-		currentType == 38
-		and next_type == 38
-		and endLine == next_start_line
-		and endColumn == next_start_col
+		currentType == Ampersand
+		and NextType == Ampersand
+		and endLine == NextStartLine
+		and endColumn == NextStartColumn
 		and BinaryPriority[BinaryOp.And][1] > limit
 	then
 		nextLexeme()
 
 		report({
 			begin = vector.create(startLine, startColumn),
-			end_ = vector.create(token_end_line, token_end_col),
+			end_ = vector.create(TokenEndLine, TokenEndColumn),
 		}, "Unexpected '&&'; did you mean 'and'?")
 
 		return BinaryOp.And
 	elseif
-		currentType == 124
-		and next_type == 124
-		and endLine == next_start_line
-		and endColumn == next_start_col
+		currentType == Pipe
+		and NextType == Pipe
+		and endLine == NextStartLine
+		and endColumn == NextStartColumn
 		and BinaryPriority[BinaryOp.Or][1] > limit
 	then
 		nextLexeme()
 
 		report({
 			begin = vector.create(startLine, startColumn),
-			end_ = vector.create(token_end_line, token_end_col),
+			end_ = vector.create(TokenEndLine, TokenEndColumn),
 		}, "Unexpected '||'; did you mean 'or'?")
 
 		return BinaryOp.Or
 	elseif
-		currentType == 33
-		and next_type == 61
-		and endLine == next_start_line
-		and endColumn == next_start_col
+		currentType == Bang
+		and NextType == Assign
+		and endLine == NextStartLine
+		and endColumn == NextStartColumn
 		and BinaryPriority[BinaryOp.CompareNe][1] > limit
 	then
 		nextLexeme()
 
 		report({
 			begin = vector.create(startLine, startColumn),
-			end_ = vector.create(token_end_line, token_end_col),
+			end_ = vector.create(TokenEndLine, TokenEndColumn),
 		}, "Unexpected '!='; did you mean '~='?")
 
 		return BinaryOp.CompareNe
@@ -6273,159 +6894,68 @@ const function checkBinaryConfusables(limit: number): number?
 	return nil
 end
 
-const function digitValue(ch: number): number?
-	if ch >= 48 and ch <= 57 then
-		return ch - 48
-	elseif ch >= 65 and ch <= 70 then
-		return ch - 55
-	elseif ch >= 97 and ch <= 102 then
-		return ch - 87
-	end
-
-	return nil
-end
-
-type NumberParseResult = "Ok" | "Imprecise" | "HexOverflow" | "BinOverflow" | "IntOverflow" | "Malformed"
-
 const ParseResultOk: NumberParseResult = "Ok"
 const ParseResultImprecise: NumberParseResult = "Imprecise"
 const ParseResultHexOverflow: NumberParseResult = "HexOverflow"
 const ParseResultBinOverflow: NumberParseResult = "BinOverflow"
-const ParseResultIntOverflow: NumberParseResult = "IntOverflow"
 const ParseResultMalformed: NumberParseResult = "Malformed"
 
-const function parseInteger64Words(data: string, base: number, allowFullUint64: boolean): (number, number, NumberParseResult)
-	local low = 0
-	local high = 0
-
-	if #data == 0 then
-		return 0, 0, ParseResultMalformed
-	end
-
-	for i = 1, #data do
-		const ch = string.byte(data, i)
-		const digit = digitValue(ch)
-		if digit == nil or digit >= base then
-			return 0, 0, ParseResultMalformed
-		end
-
-		if base == 2 then
-			const lowCarry = bit32.rshift(low, 31)
-			low = bit32.band(low * 2 + digit, 0xFFFFFFFF)
-
-			if bit32.rshift(high, 31) ~= 0 then
-				return 0, 0, ParseResultBinOverflow
-			end
-
-			high = bit32.band(high * 2 + lowCarry, 0xFFFFFFFF)
-		else
-			const lowCarry = bit32.rshift(low, 28)
-			low = bit32.band(low * 16 + digit, 0xFFFFFFFF)
-
-			if bit32.rshift(high, 28) ~= 0 then
-				return 0, 0, ParseResultHexOverflow
-			end
-
-			high = bit32.band(high * 16 + lowCarry, 0xFFFFFFFF)
-		end
-	end
-
-	if not allowFullUint64 and (high > 2147483647 or (high == 2147483647 and low > 4294967295)) then
-		return 0, 0, ParseResultIntOverflow
-	end
-
-	return low, high, ParseResultOk
-end
-
+-- from Parser.cpp:parseNumber
 const function makeNumberNode(
 	location: Syntax.Location,
 	value: number,
 	parseResult: NumberParseResult,
 	sourceData: string?
 ): Syntax.AstExprConstantNumber
-	const node: Syntax.AstExprConstantNumber = {
+	const node = {
 		kind = "ExprConstantNumber",
 		location = location,
 		value = value,
 		parseResult = parseResult,
-	}
+	} :: Syntax.AstExprConstantNumber
 
-	if storeCstData then
+	if StoreCstData then
 		node.cstNode = { kind = "CstExprConstantNumber", value = sourceData }
 	end
 
 	return node
 end
 
-const function parseNumberImpl(): Syntax.AstExprConstantNumber | Syntax.AstExprConstantInteger | Syntax.AstExprError
-	const start = snapshot()
-	const data = token_string or ""
+-- from Parser.cpp:parseNumber
+const function parseNumber(): Syntax.AstExprConstantNumber | Syntax.AstExprError
+	const start = currentLocation()
+	const data = TokenString or ""
 
 	local sourceData: string? = nil
-	if storeCstData then
+
+	if StoreCstData then
 		sourceData = data
 	end
 
-	-- Remove internal '_'
 	const cleanData = string.gsub(data, "_", "")
-
-	if Flags.LuauIntegerType2 and string.sub(cleanData, -1) == "i" then
-		const integerData = string.sub(cleanData, 1, -2)
-		local low = 0
-		local high = 0
-		local parseResult: NumberParseResult = ParseResultOk
-
-		if string.find(integerData, "^0[xX]") then
-			low, high, parseResult = parseInteger64Words(string.sub(integerData, 3), 16, true)
-		elseif string.find(integerData, "^0[bB]") then
-			low, high, parseResult = parseInteger64Words(string.sub(integerData, 3), 2, true)
-		else
-			low, high, parseResult = parseInteger64Words(integerData, 10, false)
-		end
-
-		nextLexeme()
-
-		if parseResult == ParseResultMalformed then
-			return reportExprError(start, {}, "Malformed integer")
-		end
-
-		if parseResult ~= ParseResultOk then
-			return reportExprError(start, {}, "Integer overflow")
-		end
-
-		const node = {
-			kind = "ExprConstantInteger",
-			location = start,
-			low = low,
-			high = high,
-			parseResult = parseResult,
-		} :: Syntax.AstExprConstantInteger
-
-		if storeCstData then
-			node.cstNode = { kind = "CstExprConstantInteger", value = sourceData }
-		end
-
-		return node
-	end
 
 	local value = 0
 	local parseResult: NumberParseResult = ParseResultOk
 
-	-- Hexadecimal check (0x...)
 	if string.find(cleanData, "^0[xX]") then
 		const content = string.sub(cleanData, 3)
 		const significant = string.match(content, "^0*(.+)") or "0"
 
-		-- 16 Hex digits * 4 bits = 64 bits. Anything more is overflow for uint64.
-		if #significant > 16 then
+		if not string.find(content, "^%x+$") then
+			parseResult = ParseResultMalformed
+			value = 0
+		elseif #significant > 16 then
 			parseResult = ParseResultHexOverflow
 			value = 0
 		else
 			const v = tonumber(cleanData)
+
 			if v then
 				value = v
+
 				if significant ~= "0" then
 					const firstNibble = HexVal[string.byte(significant, 1)]
+
 					if firstNibble then
 						const headBits = if firstNibble >= 8
 							then 4
@@ -6440,8 +6970,10 @@ const function parseNumberImpl(): Syntax.AstExprConstantNumber | Syntax.AstExprC
 
 							for i = #significant, 1, -1 do
 								const nibble = HexVal[string.byte(significant, i)]
+
 								if nibble == nil then
 									trailingZeros = -1
+
 									break
 								end
 
@@ -6451,6 +6983,7 @@ const function parseNumberImpl(): Syntax.AstExprConstantNumber | Syntax.AstExprC
 									trailingZeros += nibble == 0 and 32 or 31 - bit32.countlz(
 										bit32.band(nibble, -nibble)
 									)
+
 									break
 								end
 							end
@@ -6472,19 +7005,18 @@ const function parseNumberImpl(): Syntax.AstExprConstantNumber | Syntax.AstExprC
 		const content = string.sub(cleanData, 3)
 		const significant = string.match(content, "^0*(.+)") or "0"
 
-		-- Some runtimes accept a second binary prefix when parsing base 2.
-		-- The lexer already consumed the first one, so reject it explicitly.
-		if Flags.LuauNoDuplicateBinaryPrefix and string.find(content, "^0[bB]") then
+		if string.find(content, "^0[bB]") or not string.find(content, "^[01]+$") then
 			parseResult = ParseResultMalformed
 			value = 0
-		-- 64 bits max for uint64
 		elseif #significant > 64 then
 			parseResult = ParseResultBinOverflow
 			value = 0
 		else
 			const v = tonumber(content, 2)
+
 			if v then
 				value = v
+
 				const bitLength = #significant
 
 				if bitLength > 53 then
@@ -6492,8 +7024,9 @@ const function parseNumberImpl(): Syntax.AstExprConstantNumber | Syntax.AstExprC
 					local precise = true
 
 					for i = bitLength, bitLength - requiredTrailingZeros + 1, -1 do
-						if string.byte(significant, i) ~= 48 then -- '0'
+						if string.byte(significant, i) ~= 48 then
 							precise = false
+
 							break
 						end
 					end
@@ -6509,11 +7042,13 @@ const function parseNumberImpl(): Syntax.AstExprConstantNumber | Syntax.AstExprC
 		end
 	else
 		const v = tonumber(cleanData)
+
 		value = v or 0
 
 		if v then
 			if value >= 9007199254740992 and string.find(cleanData, "^%d+$") then
 				const repr = string.format("%.0f", value)
+
 				if repr ~= cleanData then
 					parseResult = ParseResultImprecise
 				end
@@ -6533,21 +7068,23 @@ const function parseNumberImpl(): Syntax.AstExprConstantNumber | Syntax.AstExprC
 	return makeNumberNode(start, value, parseResult, sourceData)
 end
 
-const function parseInterpStringImpl(): Syntax.AstExprInterpString | Syntax.AstExprError
+-- from Parser.cpp:parseInterpString
+const function parseInterpString(): Syntax.AstExprInterpString | Syntax.AstExprError
 	const strings: { string } = {}
-	const sourceStrings: { string }? = if storeCstData then {} else nil
-	const stringPositions: { Syntax.Position }? = if storeCstData then {} else nil
+	const sourceStrings: { string }? = if StoreCstData then {} else nil
+	const stringPositions: { Syntax.Position }? = if StoreCstData then {} else nil
 	const expressions: { Syntax.AstExpr } = {}
 
-	const startLine, startColumn = token_start_line, token_start_col
-	local endLine, endColumn = token_end_line, token_end_col
+	const startLine, startColumn = TokenStartLine, TokenStartColumn
+	local endLine, endColumn = TokenEndLine, TokenEndColumn
 
 	while true do
-		const currentType = token_type
-		const currentStartLine, currentStartColumn = token_start_line, token_start_col
-		endLine, endColumn = token_end_line, token_end_col
+		const currentType = TokenType
+		const currentStartLine, currentStartColumn = TokenStartLine, TokenStartColumn
 
-		const data = token_string or ""
+		endLine, endColumn = TokenEndLine, TokenEndColumn
+
+		const data = TokenString or ""
 
 		if sourceStrings and stringPositions then
 			table.insert(sourceStrings, data)
@@ -6555,8 +7092,10 @@ const function parseInterpStringImpl(): Syntax.AstExprInterpString | Syntax.AstE
 		end
 
 		const ok, fixedData = fixupQuotedString(data)
+
 		if not ok then
 			nextLexeme()
+
 			return reportExprError(
 				{
 					begin = vector.create(startLine, startColumn),
@@ -6570,54 +7109,55 @@ const function parseInterpStringImpl(): Syntax.AstExprInterpString | Syntax.AstE
 		nextLexeme()
 		table.insert(strings, fixedData :: string)
 
-		if currentType == 268 or currentType == 269 then
+		if currentType == InterpStringEnd or currentType == InterpStringSimple then
 			break
 		end
 
 		local errorWhileChecking = false
-		local t = token_type
+		local t = TokenType
 
-		if t == 267 or t == 268 then
+		if t == InterpStringMid or t == InterpStringEnd then
 			errorWhileChecking = true
 			nextLexeme()
 			table.insert(
 				expressions,
 				reportExprError(
 					{
-						begin = vector.create(currentStartLine, currentStartColumn),
-						end_ = vector.create(endLine, endColumn),
-					},
+					begin = vector.create(currentStartLine, currentStartColumn),
+					end_ = vector.create(endLine, endColumn),
+				},
 					{},
 					"Malformed interpolated string, expected expression inside '{}'"
 				)
 			)
-		elseif t == 286 then
+		elseif t == BrokenString then
 			errorWhileChecking = true
 			nextLexeme()
 			table.insert(
 				expressions,
 				reportExprError(
 					{
-						begin = vector.create(currentStartLine, currentStartColumn),
-						end_ = vector.create(endLine, endColumn),
-					},
+					begin = vector.create(currentStartLine, currentStartColumn),
+					end_ = vector.create(endLine, endColumn),
+				},
 					{},
 					"Malformed interpolated string; did you forget to add a '`'?"
 				)
 			)
 		else
-			table.insert(expressions, ParserFunctions.parseExpr())
+			table.insert(expressions, Parser.parseExpr())
 		end
 
 		if errorWhileChecking then
 			break
 		end
 
-		t = token_type
+		t = TokenType
 
-		if t == 266 or t == 267 or t == 268 then
-		elseif token_type == 289 then
+		if t == InterpStringBegin or t == InterpStringMid or t == InterpStringEnd then
+		elseif TokenType == BrokenInterpDoubleBrace then
 			nextLexeme()
+
 			return reportExprError(
 				{
 					begin = vector.create(currentStartLine, currentStartColumn),
@@ -6626,8 +7166,8 @@ const function parseInterpStringImpl(): Syntax.AstExprInterpString | Syntax.AstE
 				{},
 				"Double braces are not permitted within interpolated strings; did you mean '\\{'?"
 			)
-		elseif token_type == 286 or token_type == 0 then
-			if token_type == 286 then
+		elseif TokenType == BrokenString or TokenType == Eof then
+			if TokenType == BrokenString then
 				nextLexeme()
 			end
 
@@ -6635,7 +7175,7 @@ const function parseInterpStringImpl(): Syntax.AstExprInterpString | Syntax.AstE
 				kind = "ExprInterpString",
 				location = {
 					begin = vector.create(startLine, startColumn),
-					end_ = vector.create(prev_end_line, prev_end_col),
+					end_ = vector.create(PreviousEndLine, PreviousEndColumn),
 				},
 				strings = strings,
 				expressions = expressions,
@@ -6646,14 +7186,14 @@ const function parseInterpStringImpl(): Syntax.AstExprInterpString | Syntax.AstE
 					{ kind = "CstExprInterpString", sourceStrings = sourceStrings, stringPositions = stringPositions }
 			end
 
-			const top = if braceStackSize > 0 then braceStack[braceStackSize] else nil
+			const top = if BraceStackSize > 0 then BraceStack[BraceStackSize] else nil
 
 			if top then
 				if top == BraceType.InterpolatedString then
-					report(getprev(), "Malformed interpolated string; did you forget to add a '}'?")
+					report(previousLocation(), "Malformed interpolated string; did you forget to add a '}'?")
 				end
 			else
-				report(getprev(), "Malformed interpolated string; did you forget to add a '`'?")
+				report(previousLocation(), "Malformed interpolated string; did you forget to add a '`'?")
 			end
 
 			return node :: Syntax.AstExprInterpString
@@ -6665,7 +7205,7 @@ const function parseInterpStringImpl(): Syntax.AstExprInterpString | Syntax.AstE
 				},
 				{},
 				"Malformed interpolated string, got %s",
-				ToString(token_type, token_string, token_codepoint)
+				lexemeToString(TokenType, TokenString, TokenCodepoint)
 			)
 		end
 	end
@@ -6688,113 +7228,150 @@ const function parseInterpStringImpl(): Syntax.AstExprInterpString | Syntax.AstE
 	return node :: Syntax.AstExprInterpString
 end
 
-const function parseIfElseExprImpl(): Syntax.AstExprIfElse
-	local hasElse = false
-	const startLine, startColumn = token_start_line, token_start_col
+-- from Parser.cpp:parseIfElseExprTail
+const function parseIfElseExprTail(): (Syntax.AstExpr, boolean, boolean)
+	if TokenType == ReservedElseif then
+		const oldRecursion = RecursionCounter
 
-	nextLexeme() -- skip if / elseif
-
-	const condition = ParserFunctions.parseExpr()
-
-	local thenLine, thenColumn = 0, 0
-	const hasThen = expectAndConsume(308, "if then else expression")
-	if hasThen then
-		thenLine, thenColumn = prev_start_line, prev_start_col
-	end
-
-	const trueExpr = ParserFunctions.parseExpr()
-	local falseExpr: Syntax.AstExpr? = nil
-
-	const elseLine, elseColumn = token_start_line, token_start_col
-	local isElseIf = false
-
-	if token_type == 295 then
-		const oldRecursion = recursionCounter
 		incrementRecursionCounter("expression")
-		hasElse = true
-		falseExpr = parseIfElseExprImpl()
-		recursionCounter = oldRecursion
-		isElseIf = true
-	else
-		hasElse = expectAndConsume(294, "if then else expression")
-		falseExpr = ParserFunctions.parseExpr()
+
+		const falseExpr = Parser.parseIfElseExpr()
+
+		RecursionCounter = oldRecursion
+
+		return falseExpr, true, true
 	end
 
-	const resolvedFalseExpr = falseExpr :: Syntax.AstExpr
+	const hasElse = expectAndConsume(ReservedElse, "if then else expression")
+
+	return Parser.parseExpr(), hasElse, false
+end
+
+-- from Parser.cpp:parseIfElseExprLocalCondition
+const function parseIfElseExprLocalCondition(startLine: number, startColumn: number): Syntax.AstExprIfElse
+	const conditionIsConst = TokenType == Name and TokenString == "const"
+	const conditionKeywordLocation = currentLocation()
+
+	nextLexeme()
+
+	const binding = parseBinding(conditionIsConst)
+
+	if TokenType == Comma then
+		report(currentLocation(), "Expected '=' after variable name in 'if local', got ','; only a single binding is allowed")
+	end
+
+	local conditionEqualsLocation: Syntax.Location? = nil
+
+	if expectAndConsume(Assign, "if local declaration") then
+		conditionEqualsLocation = previousLocation()
+	end
+
+	const condition = Parser.parseExpr()
+
+	local thenLine, thenColumn = -1, -1
+	const hasThen = expectAndConsume(ReservedThen, "if then else expression")
+
+	if hasThen then
+		thenLine, thenColumn = PreviousStartLine, PreviousStartColumn
+	end
+
+	const localsBegin = #LocalStack
+	const conditionLocal = pushLocal(binding)
+
+	const trueExpr = Parser.parseExpr()
+
+	restoreLocals(localsBegin)
+
+	const elseLine, elseColumn = TokenStartLine, TokenStartColumn
+	const falseExpr, hasElse, isElseIf = parseIfElseExprTail()
 
 	const node = {
 		kind = "ExprIfElse",
 		location = {
 			begin = vector.create(startLine, startColumn),
-			end_ = resolvedFalseExpr.location.end_,
+			end_ = falseExpr.location.end_,
 		},
 		condition = condition,
 		hasThen = hasThen,
 		trueExpr = trueExpr,
 		hasElse = hasElse,
-		falseExpr = resolvedFalseExpr,
+		falseExpr = falseExpr,
+		conditionLocal = conditionLocal,
+		conditionIsConst = conditionIsConst,
+		conditionKeywordLocation = conditionKeywordLocation,
+		conditionEqualsLocation = conditionEqualsLocation,
 	} :: Syntax.AstExprIfElse
 
-	if storeCstData then
+	if StoreCstData then
 		node.cstNode = {
 			kind = "CstExprIfElse",
 			thenPosition = vector.create(thenLine, thenColumn),
 			elsePosition = vector.create(elseLine, elseColumn),
 			isElseIf = isElseIf,
+			annotationColonPosition = binding.colonPosition,
 		}
 	end
 
 	return node
 end
 
--- simpleexp -> NUMBER | STRING | NIL | true | boolean | ... | constructor | [attributes] FUNCTION body | primaryexp
-const function parseSimpleExprImpl(): Syntax.AstExpr
+-- from Parser.cpp:parseSimpleExpr
+const function parseSimpleExpr(): Syntax.AstExpr
 	local attributes: Syntax.Attrs? = nil
-	local attributeStartLocation: Syntax.Location? = nil
 	local cstAttrLists: { Syntax.CstAttrList }? = nil
 
-	if token_type == 284 or token_type == 285 then
-		attributes, attributeStartLocation, cstAttrLists = parseAttributes()
+	if TokenType == Attribute or TokenType == AttributeOpen then
+		const start = currentLocation()
 
-		if token_type ~= 299 then
+		attributes, _, cstAttrLists = parseAttributes()
+
+		if TokenType ~= ReservedFunction then
 			return reportExprError(
-				attributeStartLocation :: Syntax.Location,
+				start,
 				{},
 				"Expected 'function' declaration after attribute, but got %s instead",
-				ToString(token_type, token_string, token_codepoint)
+				lexemeToString(TokenType, TokenString, TokenCodepoint)
 			)
 		end
 	end
 
-	if token_type == 303 then
-		const location = snapshot()
+	if TokenType == ReservedNil then
+		const location = currentLocation()
+
 		nextLexeme()
+
 		return {
 			kind = "ExprConstantNil",
 			location = location,
 		}
-	elseif token_type == 309 then
-		const location = snapshot()
+	elseif TokenType == ReservedTrue then
+		const location = currentLocation()
+
 		nextLexeme()
+
 		return {
 			kind = "ExprConstantBool",
 			location = location,
 			value = true,
 		}
-	elseif token_type == 297 then
-		const location = snapshot()
+	elseif TokenType == ReservedFalse then
+		const location = currentLocation()
+
 		nextLexeme()
+
 		return {
 			kind = "ExprConstantBool",
 			location = location,
 			value = false,
 		}
-	elseif token_type == 299 then
-		const matchFunctionType = token_type
-		const matchFunctionLine, matchFunctionColumn = token_start_line, token_start_col
-		const matchFunctionEndLine, matchFunctionEndColumn = token_end_line, token_end_col
+	elseif TokenType == ReservedFunction then
+		const matchFunctionType = TokenType
+		const matchFunctionLine, matchFunctionColumn = TokenStartLine, TokenStartColumn
+		const matchFunctionEndLine, matchFunctionEndColumn = TokenEndLine, TokenEndColumn
+
 		nextLexeme()
-		const node = parseFunctionBodyImpl(
+
+		const node = parseFunctionBody(
 			false,
 			matchFunctionType,
 			matchFunctionLine,
@@ -6808,55 +7385,65 @@ const function parseSimpleExprImpl(): Syntax.AstExpr
 			cstAttrLists,
 			false
 		)
+
 		return node
-	elseif token_type == 280 then
-		return parseNumberImpl()
-	elseif token_type == 278 or token_type == 279 or token_type == 269 then
-		return parseStringImpl()
-	elseif token_type == 266 then
-		return parseInterpStringImpl()
-	elseif token_type == 286 then
-		const location = snapshot()
+	elseif TokenType == Number then
+		return parseNumber()
+	elseif TokenType == RawString or TokenType == QuotedString or TokenType == InterpStringSimple then
+		return parseString()
+	elseif TokenType == InterpStringBegin then
+		return parseInterpString()
+	elseif TokenType == BrokenString then
+		const location = currentLocation()
+
 		nextLexeme()
+
 		return reportExprError(location, {}, "Malformed string; did you forget to finish it?")
-	elseif token_type == 289 then
-		const location = snapshot()
+	elseif TokenType == BrokenInterpDoubleBrace then
+		const location = currentLocation()
+
 		nextLexeme()
+
 		return reportExprError(
 			location,
 			{},
 			"Double braces are not permitted within interpolated strings; did you mean '\\{'?"
 		)
-	elseif token_type == 262 then
-		const location = snapshot()
-		if functionStack[#functionStack].vararg then
+	elseif TokenType == Dot3 then
+		const location = currentLocation()
+
+		if FunctionStack[#FunctionStack].Vararg then
 			nextLexeme()
+
 			return {
 				kind = "ExprVarargs",
 				location = location,
 			}
 		else
 			nextLexeme()
+
 			return reportExprError(location, {}, "Cannot use '...' outside of a vararg function")
 		end
-	elseif token_type == 123 then
-		return parseTableConstructorImpl()
-	elseif token_type == 300 then
-		return parseIfElseExprImpl()
+	elseif TokenType == OpenBrace then
+		return parseTableConstructor()
+	elseif TokenType == ReservedIf then
+		return Parser.parseIfElseExpr()
 	else
-		return parsePrimaryExprImpl(false)
+		return parsePrimaryExpr(false)
 	end
 end
 
--- asexp -> simpleexp [`::' Type]
-const function parseAssertionExprImpl(): Syntax.AstExpr
-	const startLine, startColumn = token_start_line, token_start_col
-	const expr = parseSimpleExprImpl()
+-- from Parser.cpp:parseAssertionExpr
+const function parseAssertionExpr(): Syntax.AstExpr
+	const startLine, startColumn = TokenStartLine, TokenStartColumn
+	const expr = parseSimpleExpr()
 
-	if token_type == 264 then
-		const opLine, opColumn = token_start_line, token_start_col
+	if TokenType == DoubleColon then
+		const opLine, opColumn = TokenStartLine, TokenStartColumn
+
 		nextLexeme()
-		const annotation = parseTypeImpl()
+
+		const annotation = parseType()
 		const node = {
 			kind = "ExprTypeAssertion",
 			location = {
@@ -6867,7 +7454,7 @@ const function parseAssertionExprImpl(): Syntax.AstExpr
 			annotation = annotation,
 		} :: Syntax.AstExprTypeAssertion
 
-		if storeCstData then
+		if StoreCstData then
 			node.cstNode = {
 				kind = "CstExprTypeAssertion",
 				opPosition = vector.create(opLine, opColumn),
@@ -6880,50 +7467,37 @@ const function parseAssertionExprImpl(): Syntax.AstExpr
 	end
 end
 
--- stat ::=
--- varlist `=' explist |
--- functioncall |
--- do block end |
--- while exp do block end |
--- repeat block until exp |
--- if exp then block {elseif exp then block} [else block] end |
--- for binding `=' exp `,' exp [`,' exp] do block end |
--- for namelist in explist do block end |
--- function funcname funcbody |
--- attributes function funcname funcbody |
--- local function Name funcbody |
--- local attributes function Name funcbody |
--- local namelist [`=' explist]
--- laststat ::= return [explist] | break
+-- from Parser.cpp:parseStat
 const function parseStat(): Syntax.AstStat
-	const type_ = token_type
+	const type_ = TokenType
 
-	if type_ == 300 then
-		return parseIfImpl()
-	elseif type_ == 311 then
-		return parseWhileImpl()
-	elseif type_ == 293 then
-		return parseDoImpl()
-	elseif type_ == 298 then
-		return parseForImpl()
-	elseif type_ == 306 then
-		return parseRepeatImpl()
-	elseif type_ == 299 then
-		return parseFunctionStatImpl(EmptyArray :: Syntax.Attrs, nil, nil)
-	elseif type_ == 302 then
-		const start = snapshot()
-		return parseLocalImpl(start, start.begin, nil, nil, false)
-	elseif type_ == 307 then
-		return parseReturnImpl()
-	elseif type_ == 292 then
-		return parseBreakImpl()
-	elseif type_ == 284 or type_ == 285 then
-		return parseAttributeStatImpl()
+	if type_ == ReservedIf then
+		return Parser.parseIf()
+	elseif type_ == ReservedWhile then
+		return parseWhile()
+	elseif type_ == ReservedDo then
+		return parseDo()
+	elseif type_ == ReservedFor then
+		return parseFor()
+	elseif type_ == ReservedRepeat then
+		return parseRepeat()
+	elseif type_ == ReservedFunction then
+		return parseFunctionStat(EmptyArray :: Syntax.Attrs, nil, nil)
+	elseif type_ == ReservedLocal then
+		const start = currentLocation()
+
+		return parseLocal(start, start.begin, nil, nil, false)
+	elseif type_ == ReservedReturn then
+		return parseReturn()
+	elseif type_ == ReservedBreak then
+		return parseBreak()
+	elseif type_ == Attribute or type_ == AttributeOpen then
+		return parseAttributeStat()
 	end
 
-	const start_line, start_column = token_start_line, token_start_col
-	const start_end_line, start_end_column = token_end_line, token_end_col
-	const expr = parsePrimaryExprImpl(true)
+	const start_line, start_column = TokenStartLine, TokenStartColumn
+	const start_end_line, start_end_column = TokenEndLine, TokenEndColumn
+	const expr = parsePrimaryExpr(true)
 
 	if expr.kind == "ExprCall" then
 		return {
@@ -6933,16 +7507,18 @@ const function parseStat(): Syntax.AstStat
 		}
 	end
 
-	if token_type == 44 or token_type == 61 then
-		return parseAssignmentImpl(expr)
+	if TokenType == Comma or TokenType == Assign then
+		return parseAssignment(expr)
 	end
 
-	const operator = CompoundLookup[token_type]
+	const operator = CompoundLookup[TokenType]
+
 	if operator then
-		return parseCompoundAssignmentImpl(expr, operator)
+		return parseCompoundAssignment(expr, operator)
 	end
 
 	local ident = nil :: string?
+
 	if expr.kind == "ExprGlobal" then
 		ident = expr.name
 	elseif expr.kind == "ExprLocal" then
@@ -6950,69 +7526,57 @@ const function parseStat(): Syntax.AstStat
 	end
 
 	if ident == "type" then
-		return parseTypeAliasImpl(expr.location, false, expr.location.begin.x, expr.location.begin.y)
+		return parseTypeAlias(expr.location, false, expr.location.begin.x, expr.location.begin.y)
 	end
 
-	if Flags.DebugLuauUserDefinedClasses and ident == "class" then
-		return parseClassStatImpl(expr.location, false, false)
-	elseif Flags.DebugLuauUserDefinedClasses and ident == "open" then
-		if token_type ~= 281 or token_string ~= "class" then
+	if UserDefinedClasses and ident == "class" then
+		return parseClassStat(expr.location, "None", false)
+	elseif UserDefinedClasses and ident == "open" then
+		if TokenType ~= Name or TokenString ~= "class" then
 			return reportStatError(expr.location, { expr }, {}, "Incomplete statement: expected a class definition after 'open'")
 		end
+
 		nextLexeme()
-		return parseClassStatImpl(expr.location, false, true)
+
+		return parseClassStat(expr.location, "None", true)
 	end
 
 	if ident == "export" then
 		if
-			Flags.LuauExportValueSyntax
-			and (
-				token_type == 302
-				or token_type == 299
-				or (
-					token_type == 281
-					and (
-						token_string == "const"
-						or (Flags.DebugLuauUserDefinedClasses and (token_string == "class" or token_string == "open"))
-					)
-				)
+			TokenType == ReservedLocal
+			or TokenType == ReservedFunction
+			or (
+				TokenType == Name
+				and (TokenString == "const" or (UserDefinedClasses and (TokenString == "class" or TokenString == "open")))
 			)
 		then
-			return parseExportValueImpl(expr.location, expr.location.begin, EmptyArray :: Syntax.Attrs, nil)
-		elseif token_type == 281 and token_string == "type" then
-			const typeKeywordLine, typeKeywordColumn = token_start_line, token_start_col
+			return parseExportValue(expr.location, expr.location.begin, EmptyArray :: Syntax.Attrs, nil)
+		elseif TokenType == Name and TokenString == "type" then
+			const typeKeywordLine, typeKeywordColumn = TokenStartLine, TokenStartColumn
+
 			nextLexeme()
-			return parseTypeAliasImpl(expr.location, true, typeKeywordLine, typeKeywordColumn)
-		elseif not Flags.LuauExportValueSyntax and Flags.DebugLuauUserDefinedClasses and token_type == 281 and token_string == "class" then
-			nextLexeme()
-			return parseClassStatImpl(expr.location, true, false)
-		elseif not Flags.LuauExportValueSyntax and Flags.DebugLuauUserDefinedClasses and token_type == 281 and token_string == "open" then
-			nextLexeme()
-			if token_type ~= 281 or token_string ~= "class" then
-				return reportStatError(expr.location, { expr }, {}, "Incomplete statement: expected a class definition after 'open'")
-			end
-			nextLexeme()
-			return parseClassStatImpl(expr.location, true, true)
+
+			return parseTypeAlias(expr.location, true, typeKeywordLine, typeKeywordColumn)
 		end
 	end
 
 	if ident == "continue" then
-		return parseContinueImpl(expr.location)
+		return parseContinue(expr.location)
 	end
 
 	if ident == "const" then
-		return parseLocalImpl(expr.location, expr.location.begin, nil, nil, true)
+		return parseLocal(expr.location, expr.location.begin, nil, nil, true)
 	end
 
-	if options.allowDeclarationSyntax and ident == "declare" then
-		return parseDeclarationImpl(expr.location, EmptyArray :: Syntax.Attrs)
+	if Options.allowDeclarationSyntax and ident == "declare" then
+		return parseDeclaration(expr.location, EmptyArray :: Syntax.Attrs)
 	end
 
 	if
-		start_line == token_start_line
-		and start_column == token_start_col
-		and start_end_line == token_end_line
-		and start_end_column == token_end_col
+		start_line == TokenStartLine
+		and start_column == TokenStartColumn
+		and start_end_line == TokenEndLine
+		and start_end_column == TokenEndColumn
 	then
 		nextLexeme()
 	end
@@ -7020,25 +7584,26 @@ const function parseStat(): Syntax.AstStat
 	return reportStatError(expr.location, { expr }, {}, "Incomplete statement: expected assignment or a function call")
 end
 
--- ReturnType ::= Type | `(' TypeList `)'
+-- from Parser.cpp:isTypeFollow
 const function isTypeFollow(type_: number): boolean
-	return type_ == 124 or type_ == 63 or type_ == 38
+	return type_ == Pipe or type_ == Question or type_ == Ampersand
 end
 
-const function parseReturnTypeImpl(): Syntax.AstTypePack
+-- from Parser.cpp:parseReturnType
+const function parseReturnType(): Syntax.AstTypePack
 	incrementRecursionCounter("type annotation")
 
-	const begin_type, begin_line, begin_col = token_type, token_start_line, token_start_col
+	const begin_type, begin_line, begin_col = TokenType, TokenStartLine, TokenStartColumn
 	const beginLocation = {
 		begin = vector.create(begin_line, begin_col),
-		end_ = vector.create(token_end_line, token_end_col),
+		end_ = vector.create(TokenEndLine, TokenEndColumn),
 	}
 
-	if token_type ~= 40 then
+	if TokenType ~= OpenParen then
 		if shouldParseTypePack() then
-			return parseTypePackImpl()
+			return parseTypePack()
 		else
-			const type_ = parseTypeImpl(false)
+			const type_ = parseType(false)
 
 			const node = {
 				kind = "TypePackExplicit",
@@ -7046,73 +7611,49 @@ const function parseReturnTypeImpl(): Syntax.AstTypePack
 				types = { type_ },
 			} :: Syntax.AstTypePackExplicit
 
-			if storeCstData then
+			if StoreCstData then
 				node.cstNode = {
 					kind = "CstTypePackExplicit",
 				}
 			end
+
 			return node
 		end
 	end
 
 	nextLexeme()
 
-	matchRecovery[263] += 1
+	MatchRecoveryStopOnToken[SkinnyArrow] += 1
 
 	const result: { Syntax.AstType } = {}
 	const resultNames: { Syntax.AstArgumentName | boolean } = {}
-	const commaPositions: { Syntax.Position }? = if storeCstData then {} else nil
-	const nameColonPositions: { Syntax.Position | boolean }? = if storeCstData then {} else nil
+	const commaPositions: { Syntax.Position }? = if StoreCstData then {} else nil
+	const nameColonPositions: { Syntax.Position | boolean }? = if StoreCstData then {} else nil
 
 	local varargAnnotation: Syntax.AstTypePack? = nil
 
-	-- possibly () -> ReturnType
-	if token_type ~= 41 then
-		varargAnnotation = parseTypeListImpl(result, resultNames, commaPositions, nameColonPositions)
+	if TokenType ~= CloseParen then
+		varargAnnotation = parseTypeList(result, resultNames, commaPositions, nameColonPositions)
 	end
 
-	const endStartLine, endStartColumn = token_start_line, token_start_col
-	const endLine, endColumn = token_end_line, token_end_col
-	local closeParenPos: Syntax.Position? = if storeCstData then vector.create(0, 0) else nil
+	const endStartLine, endStartColumn = TokenStartLine, TokenStartColumn
+	const endLine, endColumn = TokenEndLine, TokenEndColumn
+	local closeParenPos: Syntax.Position? = if StoreCstData then vector.create(0, 0) else nil
 
-	if expectMatchAndConsume(41, begin_type, begin_line, begin_col, true) then
+	if expectMatchAndConsume(CloseParen, begin_type, begin_line, begin_col, true) then
 		if closeParenPos then
 			closeParenPos = vector.create(endStartLine, endStartColumn)
 		end
 	end
 
-	matchRecovery[263] -= 1
+	MatchRecoveryStopOnToken[SkinnyArrow] -= 1
 
-	if token_type ~= 263 and #resultNames == 0 then
-		-- If it turns out that it's just '(A)', it's possible that there are unions/intersections to follow, so fold over it.
+	if TokenType ~= SkinnyArrow and #resultNames == 0 then
 		if #result == 1 then
-			-- TODO(CLI-140667): stop parsing type suffix when varargAnnotation != nullptr - this should be a parse error
 			local inner: Syntax.AstType
 			local parensBelongToInnerGroup = false
-			if Flags.LuauSingleTypeOptionalPackReturnsAttributeParens then
-				if varargAnnotation == nil and isTypeFollow(token_type) then
-					const typeGroup = {
-						kind = "TypeGroup",
-						location = {
-							begin = beginLocation.begin,
-							end_ = vector.create(endLine, endColumn),
-						},
-						type = result[1],
-					} :: Syntax.AstTypeGroup
 
-					if storeCstData then
-						typeGroup.cstNode = {
-							kind = "CstTypeGroup",
-							closePosition = closeParenPos :: Syntax.Position,
-						}
-					end
-
-					inner = typeGroup
-					parensBelongToInnerGroup = true
-				else
-					inner = result[1]
-				end
-			elseif varargAnnotation == nil then
+			if varargAnnotation == nil and isTypeFollow(TokenType) then
 				const typeGroup = {
 					kind = "TypeGroup",
 					location = {
@@ -7122,7 +7663,7 @@ const function parseReturnTypeImpl(): Syntax.AstTypePack
 					type = result[1],
 				} :: Syntax.AstTypeGroup
 
-				if storeCstData then
+				if StoreCstData then
 					typeGroup.cstNode = {
 						kind = "CstTypeGroup",
 						closePosition = closeParenPos :: Syntax.Position,
@@ -7130,14 +7671,13 @@ const function parseReturnTypeImpl(): Syntax.AstTypePack
 				end
 
 				inner = typeGroup
+				parensBelongToInnerGroup = true
 			else
 				inner = result[1]
 			end
 
-			const returnType = parseTypeSuffixImpl(inner, begin_line, begin_col)
+			const returnType = parseTypeSuffix(inner, begin_line, begin_col)
 
-			-- If parseType parses nothing, then returnType->location.end only points at the last non-type-pack
-			-- type to successfully parse.  We need the span of the whole annotation.
 			const endPos = if #result == 1
 				then vector.create(endLine, endColumn)
 				else returnType.location.end_
@@ -7152,8 +7692,8 @@ const function parseReturnTypeImpl(): Syntax.AstTypePack
 				tailType = varargAnnotation,
 			} :: Syntax.AstTypePackExplicit
 
-			if storeCstData then
-				if Flags.LuauSingleTypeOptionalPackReturnsAttributeParens and not parensBelongToInnerGroup then
+			if StoreCstData then
+				if not parensBelongToInnerGroup then
 					node.cstNode = {
 						kind = "CstTypePackExplicit",
 						openParenthesesPosition = beginLocation.begin,
@@ -7166,6 +7706,7 @@ const function parseReturnTypeImpl(): Syntax.AstTypePack
 					}
 				end
 			end
+
 			return node
 		end
 
@@ -7187,11 +7728,12 @@ const function parseReturnTypeImpl(): Syntax.AstTypePack
 				commaPositions = commaPositions,
 			}
 		end
+
 		return node
 	end
 
-	const returnArrowLine, returnArrowColumn = token_start_line, token_start_col
-	const tail = parseFunctionTypeTailImpl(
+	const returnArrowLine, returnArrowColumn = TokenStartLine, TokenStartColumn
+	const tail = parseFunctionTypeTail(
 		begin_type,
 		beginLocation,
 		EmptyArray :: Syntax.Attrs,
@@ -7225,7 +7767,7 @@ const function parseReturnTypeImpl(): Syntax.AstTypePack
 		types = { tail },
 	} :: Syntax.AstTypePackExplicit
 
-	if storeCstData then
+	if StoreCstData then
 		node.cstNode = {
 			kind = "CstTypePackExplicit",
 		}
@@ -7234,15 +7776,14 @@ const function parseReturnTypeImpl(): Syntax.AstTypePack
 	return node
 end
 
--- Type ::= nil | Name[`.' Name] [ `<' Type [`,' ...] `>' ] | `typeof' `(' expr `)' | `{' [PropList] `}'
---   | [`<' varlist `>'] `(' [TypeList] `)' `->` ReturnType
-const function parseSimpleTypeImpl(allowPack: boolean, inDeclarationContext: boolean): (Syntax.AstType?, Syntax.AstTypePack?)
+-- from Parser.cpp:parseSimpleType
+const function parseSimpleType(allowPack: boolean, inDeclarationContext: boolean): (Syntax.AstType?, Syntax.AstTypePack?)
 	incrementRecursionCounter("type annotation")
 
-	const startLine, startColumn = token_start_line, token_start_col
-	const startEndLine, startEndColumn = token_end_line, token_end_col
+	const startLine, startColumn = TokenStartLine, TokenStartColumn
+	const startEndLine, startEndColumn = TokenEndLine, TokenEndColumn
 
-	if token_type == 284 or token_type == 285 then
+	if TokenType == Attribute or TokenType == AttributeOpen then
 		if not inDeclarationContext then
 			return reportTypeError(
 				{
@@ -7256,13 +7797,14 @@ const function parseSimpleTypeImpl(allowPack: boolean, inDeclarationContext: boo
 		else
 			const attributes = parseAttributes()
 
-			return parseFunctionTypeImpl(allowPack, attributes), nil
+			return parseFunctionType(allowPack, attributes), nil
 		end
-	elseif token_type == 303 then
+	elseif TokenType == ReservedNil then
 		const location = {
 			begin = vector.create(startLine, startColumn),
 			end_ = vector.create(startEndLine, startEndColumn),
 		}
+
 		nextLexeme()
 
 		return {
@@ -7274,11 +7816,12 @@ const function parseSimpleTypeImpl(allowPack: boolean, inDeclarationContext: boo
 			parameters = EmptyArray :: { Syntax.AstTypeOrPack },
 		} :: Syntax.AstTypeReference,
 			nil
-	elseif token_type == 309 then
+	elseif TokenType == ReservedTrue then
 		const location = {
 			begin = vector.create(startLine, startColumn),
 			end_ = vector.create(startEndLine, startEndColumn),
 		}
+
 		nextLexeme()
 
 		return {
@@ -7287,11 +7830,12 @@ const function parseSimpleTypeImpl(allowPack: boolean, inDeclarationContext: boo
 			value = true,
 		} :: Syntax.AstTypeSingletonBool,
 			nil
-	elseif token_type == 297 then
+	elseif TokenType == ReservedFalse then
 		const location = {
 			begin = vector.create(startLine, startColumn),
 			end_ = vector.create(startEndLine, startEndColumn),
 		}
+
 		nextLexeme()
 
 		return {
@@ -7300,20 +7844,22 @@ const function parseSimpleTypeImpl(allowPack: boolean, inDeclarationContext: boo
 			value = false,
 		} :: Syntax.AstTypeSingletonBool,
 			nil
-	elseif token_type == 278 or token_type == 279 then
+	elseif TokenType == RawString or TokenType == QuotedString then
 		local style = 0
 		local depth = 0
 		local sourceString = nil :: string?
-		if storeCstData then
+
+		if StoreCstData then
 			style, depth = extractStringDetails()
-			sourceString = token_string
+			sourceString = TokenString
 		end
 
 		const location = {
 			begin = vector.create(startLine, startColumn),
 			end_ = vector.create(startEndLine, startEndColumn),
 		}
-		const chars = parseCharArrayImpl()
+		const chars = parseCharArray()
+
 		if chars then
 			const node = {
 				kind = "TypeSingletonString",
@@ -7321,7 +7867,7 @@ const function parseSimpleTypeImpl(allowPack: boolean, inDeclarationContext: boo
 				value = chars,
 			} :: Syntax.AstTypeSingletonString
 
-			if storeCstData then
+			if StoreCstData then
 				node.cstNode = {
 					kind = "CstTypeSingletonString",
 					sourceString = sourceString,
@@ -7334,24 +7880,29 @@ const function parseSimpleTypeImpl(allowPack: boolean, inDeclarationContext: boo
 		else
 			return reportTypeError(location, {}, "String literal contains malformed escape sequence"), nil
 		end
-	elseif token_type == 266 or token_type == 269 then
+	elseif TokenType == InterpStringBegin or TokenType == InterpStringSimple then
 		const location = {
 			begin = vector.create(startLine, startColumn),
 			end_ = vector.create(startEndLine, startEndColumn),
 		}
-		parseInterpStringImpl()
+
+		parseInterpString()
 
 		return reportTypeError(location, {}, "Interpolated string literals cannot be used as types"), nil
-	elseif token_type == 286 then
+	elseif TokenType == BrokenString then
 		const location = {
 			begin = vector.create(startLine, startColumn),
 			end_ = vector.create(startEndLine, startEndColumn),
 		}
+
 		nextLexeme()
+
 		return reportTypeError(location, {}, "Malformed string; did you forget to finish it?"), nil
-	elseif token_type == 281 then
+	elseif TokenType == Name then
 		local name, nameStartLine, nameStartColumn, nameEndLine, nameEndColumn = parseNameScalars("type name")
+
 		name = name or "%error-id%"
+
 		local nameLocation = {
 			begin = vector.create(nameStartLine, nameStartColumn),
 			end_ = vector.create(nameEndLine, nameEndColumn),
@@ -7361,37 +7912,37 @@ const function parseSimpleTypeImpl(allowPack: boolean, inDeclarationContext: boo
 		local prefixPointPos: Syntax.Position? = nil
 		local prefixLocal: Syntax.AstLocal? = nil
 
-		if token_type == 46 then
-			if storeCstData then
-				prefixPointPos = vector.create(token_start_line, token_start_col)
+		if TokenType == Dot then
+			if StoreCstData then
+				prefixPointPos = vector.create(TokenStartLine, TokenStartColumn)
 			end
+
 			nextLexeme()
 			prefix = name
 			prefixLoc = nameLocation
-			if Flags.LuauTrackPrefixLocal then
-				prefixLocal = localMap[name]
-			end
+			prefixLocal = LocalMap[name]
 			name, nameStartLine, nameStartColumn, nameEndLine, nameEndColumn =
-				parseIndexNameScalars("field name", nameLocation.end_)
+				parseIndexName("field name", nameLocation.end_)
 			name = name or "%error-id%"
 			nameLocation = {
 				begin = vector.create(nameStartLine, nameStartColumn),
 				end_ = vector.create(nameEndLine, nameEndColumn),
 			}
-		elseif token_type == 262 then
-			report(snapshot(), "Unexpected '...' after type name; type pack is not allowed in this context")
+		elseif TokenType == Dot3 then
+			report(currentLocation(), "Unexpected '...' after type name; type pack is not allowed in this context")
 
 			nextLexeme()
 		elseif name == "typeof" then
-			const typeofBeginType = token_type
-			const typeofBeginLine, typeofBeginColumn = token_start_line, token_start_col
-			const openParenFound = expectAndConsume(40, "typeof type")
-			const expr = ParserFunctions.parseExpr()
-			const endStartLine, endStartColumn = token_start_line, token_start_col
-			const endLine, endColumn = token_end_line, token_end_col
+			const typeofBeginType = TokenType
+			const typeofBeginLine, typeofBeginColumn = TokenStartLine, TokenStartColumn
+			const openParenFound = expectAndConsume(OpenParen, "typeof type")
+			const expr = Parser.parseExpr()
+			const endStartLine, endStartColumn = TokenStartLine, TokenStartColumn
+			const endLine, endColumn = TokenEndLine, TokenEndColumn
 			local closeLine, closeColumn = 0, 0
+
 			if expectMatchAndConsume(
-				41,
+				CloseParen,
 				typeofBeginType,
 				typeofBeginLine,
 				typeofBeginColumn,
@@ -7409,7 +7960,7 @@ const function parseSimpleTypeImpl(allowPack: boolean, inDeclarationContext: boo
 				expr = expr,
 			} :: Syntax.AstTypeTypeof
 
-			if storeCstData then
+			if StoreCstData then
 				node.cstNode = {
 					kind = "CstTypeTypeof",
 					openPosition = if openParenFound
@@ -7418,26 +7969,27 @@ const function parseSimpleTypeImpl(allowPack: boolean, inDeclarationContext: boo
 					closePosition = vector.create(closeLine, closeColumn),
 				}
 			end
+
 			return node, nil
 		end
 
 		local hasParams = false
 		local params = EmptyArray :: { Syntax.AstTypeOrPack }
 
-		const openPosRef = if storeCstData then { vector.create(0, 0) } else nil
-		const commaPosRef = if storeCstData then {} else nil
-		const closePosRef = if storeCstData then { vector.create(0, 0) } else nil
+		const openPosRef = if StoreCstData then { vector.create(0, 0) } else nil
+		const commaPosRef = if StoreCstData then {} else nil
+		const closePosRef = if StoreCstData then { vector.create(0, 0) } else nil
 
-		if token_type == 60 then
+		if TokenType == Less then
 			hasParams = true
-			params = parseTypeParamsImpl(openPosRef, commaPosRef, closePosRef)
+			params = parseTypeParams(openPosRef, commaPosRef, closePosRef)
 		end
 
 		const node = {
 			kind = "TypeReference",
 			location = {
 				begin = vector.create(startLine, startColumn),
-				end_ = vector.create(prev_end_line, prev_end_col),
+				end_ = vector.create(PreviousEndLine, PreviousEndColumn),
 			},
 			prefix = prefix,
 			name = name,
@@ -7448,7 +8000,7 @@ const function parseSimpleTypeImpl(allowPack: boolean, inDeclarationContext: boo
 			parameters = params,
 		} :: Syntax.AstTypeReference
 
-		if storeCstData then
+		if StoreCstData then
 			node.cstNode = {
 				kind = "CstTypeReference",
 				prefixPointPosition = prefixPointPos,
@@ -7459,25 +8011,31 @@ const function parseSimpleTypeImpl(allowPack: boolean, inDeclarationContext: boo
 		end
 
 		return node, nil
-	elseif token_type == 123 then
-		return parseTableTypeImpl(inDeclarationContext), nil
-	elseif token_type == 40 or token_type == 60 then
-		return parseFunctionTypeImpl(allowPack, EmptyArray :: Syntax.Attrs)
-	elseif token_type == 299 then
+	elseif TokenType == OpenBrace then
+		return parseTableType(inDeclarationContext), nil
+	elseif TokenType == OpenParen or TokenType == Less then
+		return parseFunctionType(allowPack, EmptyArray :: Syntax.Attrs)
+	elseif TokenType == ReservedFunction then
 		const location = {
 			begin = vector.create(startLine, startColumn),
 			end_ = vector.create(startEndLine, startEndColumn),
 		}
+
 		nextLexeme()
 
-		return reportTypeError(location, {}, "Using 'function' as a type annotation is not supported..."), nil
+		return reportTypeError(
+			location,
+			{},
+			"Using 'function' as a type annotation is not supported, consider replacing with a function type annotation e.g. '(...any) -> ...any'"
+		),
+			nil
 	else
 		const astErrorLocation = {
-			begin = vector.create(prev_end_line, prev_end_col),
+			begin = vector.create(PreviousEndLine, PreviousEndColumn),
 			end_ = vector.create(startLine, startColumn),
 		}
 		const parseErrorLocation = {
-			begin = vector.create(prev_end_line, prev_end_col),
+			begin = vector.create(PreviousEndLine, PreviousEndColumn),
 			end_ = vector.create(startEndLine, startEndColumn),
 		}
 
@@ -7485,36 +8043,36 @@ const function parseSimpleTypeImpl(allowPack: boolean, inDeclarationContext: boo
 			parseErrorLocation,
 			astErrorLocation,
 			"Expected type, got %s",
-			ToString(token_type, token_string, token_codepoint)
+			lexemeToString(TokenType, TokenString, TokenCodepoint)
 		),
 			nil
 	end
 end
 
--- subexpr -> (asexp | unop subexpr) { binop subexpr }
--- where `binop' is any binary operator with a priority higher than `limit'
-const function parseExprImpl(limit_val: number?): Syntax.AstExpr
+-- from Parser.cpp:parseExpr
+const function parseExpr(limit_val: number?): Syntax.AstExpr
 	const limit: number = limit_val or 0
-	const oldRecursion = recursionCounter
+	const oldRecursion = RecursionCounter
 
-	-- this handles recursive calls to parseSubExpr/parseExpr
 	incrementRecursionCounter("expression")
 
-	const startLine, startColumn = token_start_line, token_start_col
+	const startLine, startColumn = TokenStartLine, TokenStartColumn
 	local startPosition: Syntax.Position? = nil
 	local expr: Syntax.AstExpr? = nil
 
-	local uop: number? = UnaryOpLookup[token_type] -- Fix: Lookup based on token type
+	local uop: number? = UnaryOpLookup[TokenType]
+
 	if not uop then
 		uop = checkUnaryConfusables()
 	end
 
 	if uop then
-		const opLine, opColumn = token_start_line, token_start_col
+		const opLine, opColumn = TokenStartLine, TokenStartColumn
+
 		startPosition = vector.create(startLine, startColumn)
 		nextLexeme()
 
-		const subexpr = ParserFunctions.parseExpr(8)
+		const subexpr = Parser.parseExpr(8)
 
 		expr = {
 			kind = "ExprUnary",
@@ -7526,29 +8084,28 @@ const function parseExprImpl(limit_val: number?): Syntax.AstExpr
 			expr = subexpr,
 		} :: Syntax.AstExprUnary
 
-		if storeCstData then
+		if StoreCstData then
 			expr.cstNode = {
 				kind = "CstExprOp",
 				opPosition = vector.create(opLine, opColumn),
 			}
 		end
 	else
-		expr = parseAssertionExprImpl()
+		expr = parseAssertionExpr()
 	end
 
-	-- expand while operators have priorities higher than `limit'
-	local op: number? = BinaryOpLookup[token_type] or checkBinaryConfusables(limit)
+	local op: number? = BinaryOpLookup[TokenType] or checkBinaryConfusables(limit)
 
-	-- expand while operators have priorities higher than `limit'
 	while op and BinaryPriority[op][1] > limit do
-		const opLine, opColumn = token_start_line, token_start_col
+		const opLine, opColumn = TokenStartLine, TokenStartColumn
+
 		if not startPosition then
 			startPosition = vector.create(startLine, startColumn)
 		end
+
 		nextLexeme()
 
-		-- read sub-expression with higher priority
-		const nextExpr = ParserFunctions.parseExpr(BinaryPriority[op][2])
+		const nextExpr = Parser.parseExpr(BinaryPriority[op][2])
 
 		expr = {
 			kind = "ExprBinary",
@@ -7561,137 +8118,250 @@ const function parseExprImpl(limit_val: number?): Syntax.AstExpr
 			right = nextExpr,
 		} :: Syntax.AstExprBinary
 
-		if storeCstData then
+		if StoreCstData then
 			expr.cstNode = {
 				kind = "CstExprOp",
 				opPosition = vector.create(opLine, opColumn),
 			}
 		end
 
-		op = BinaryOpLookup[token_type] or checkBinaryConfusables(limit) -- Fix: Lookup based on token type
+		op = BinaryOpLookup[TokenType] or checkBinaryConfusables(limit)
 
-		-- note: while the parser isn't recursive here, we're generating recursive structures of unbounded depth
 		incrementRecursionCounter("expression")
 	end
 
-	recursionCounter = oldRecursion
+	RecursionCounter = oldRecursion
+
 	return expr
 end
 
-ParserFunctions.parseStat = parseStat
-ParserFunctions.parseReturnType = parseReturnTypeImpl
-ParserFunctions.parseSimpleType = parseSimpleTypeImpl
-ParserFunctions.parseExpr = parseExprImpl
+Parser.parseStat = parseStat
+Parser.parseReturnType = parseReturnType
+Parser.parseSimpleType = parseSimpleType
+Parser.parseExpr = parseExpr
 
+-- from Parser.cpp:parseChunk
 const function parseChunk(sourceText: string, parseOptions: Syntax.Options): Syntax.AstStatBlock
-	options = parseOptions
-	captureComments = parseOptions.captureComments == true
-	storeCstData = parseOptions.storeCstData == true
+	Options = parseOptions
+	CaptureComments = parseOptions.captureComments == true
+	StoreCstData = parseOptions.storeCstData == true
+	UserDefinedClasses = parseOptions.userDefinedClasses == true
+	InClassMethodBody = false
 
-	buff_data = buffer.fromstring(sourceText)
-	size = #sourceText
+	SourceBuffer = buffer.fromstring(sourceText)
+	SourceSize = #sourceText
 
-	offset = 0
+	SourceOffset = 0
 
 	if parseOptions.parseFragment and parseOptions.parseFragment.resumePosition then
-		line = parseOptions.parseFragment.resumePosition.x
-		lineOffset = 0 - parseOptions.parseFragment.resumePosition.y
+		LineNumber = parseOptions.parseFragment.resumePosition.x
+		LineOffset = 0 - parseOptions.parseFragment.resumePosition.y
 	else
-		line = 0
-		lineOffset = 0
+		LineNumber = 0
+		LineOffset = 0
 	end
 
-	const startColumn = 0 - lineOffset
+	const startColumn = 0 - LineOffset
 
-	braceStack = {}
-	braceStackSize = 0
+	BraceStack = {}
+	BraceStackSize = 0
 
-	token_type = 0
+	TokenType = Eof
 
-	token_start_line = line
-	token_start_col = startColumn
-	token_end_line = line
-	token_end_col = startColumn
+	TokenStartLine = LineNumber
+	TokenStartColumn = startColumn
+	TokenEndLine = LineNumber
+	TokenEndColumn = startColumn
 
-	prev_start_line = line
-	prev_start_col = startColumn
-	prev_end_line = line
-	prev_end_col = startColumn
+	PreviousStartLine = LineNumber
+	PreviousStartColumn = startColumn
+	PreviousEndLine = LineNumber
+	PreviousEndColumn = startColumn
 
-	token_string = nil
-	token_aux = nil
-	token_codepoint = nil
+	TokenString = nil
+	TokenAux = nil
+	TokenCodepoint = nil
 
-	recursionCounter = 0
+	RecursionCounter = 0
 
-	commentLocations = EmptyArray :: { Syntax.Comment }
-	hotcomments = EmptyArray :: { Syntax.HotComment }
-	parseErrors = EmptyArray :: { Syntax.ParseError }
-	declaredExportBindings = EmptyArray :: { [string]: Syntax.Location }
-	hasModuleReturn = false
-	classesWithinModule = EmptyArray :: { [string]: Syntax.AstStatClass }
+	CommentLocations = EmptyArray :: { Syntax.Comment }
+	table.clear(PendingComments)
+	HotComments = EmptyArray :: { Syntax.HotComment }
+	ParseErrors = EmptyArray :: { Syntax.ParseError }
+	DeclaredExportBindings = EmptyArray :: { [string]: Syntax.Location }
+	HasModuleReturn = false
 
-	hotcommentHeader = true
+	HotCommentHeader = true
 
-	suspect_type = 0
-	suspect_line = 0
+	SuspectType = Eof
+	SuspectLine = 0
 
-	matchRecovery = table.create(312, 0)
-	matchRecovery[0] = 1
+	MatchRecoveryStopOnToken = table.create(312, 0)
+	MatchRecoveryStopOnToken[Eof] = 1
 
-	functionStack = {
-		{ vararg = true, loopDepth = 0 },
+	FunctionStack = {
+		{ Vararg = true, LoopDepth = 0 },
 	}
 
 	if parseOptions.parseFragment then
-		localStack = table.clone(parseOptions.parseFragment.localStack)
-		localMap = table.clone(parseOptions.parseFragment.localMap)
+		LocalStack = table.clone(parseOptions.parseFragment.localStack)
+		LocalMap = table.clone(parseOptions.parseFragment.localMap)
 	else
-		localStack = {}
-		localMap = {}
+		LocalStack = {}
+		LocalMap = {}
 	end
 
 	fillNext()
 	nextLexeme()
-	hotcommentHeader = false
+	HotCommentHeader = false
 
-	const localsBegin = #localStack
+	const localsBegin = #LocalStack
 	const result = parseBlockNoScope()
+
 	restoreLocals(localsBegin)
 
-	if token_type ~= 0 then
-		expectAndConsumeFail(0)
+	if TokenType ~= Eof then
+		expectAndConsumeFail(Eof)
 	end
 
 	return result
 end
 
-return {
-	parse = function(source: string, options: Syntax.Options?): (boolean, Syntax.Result)
-		const parseOptions = options or {} :: Syntax.Options
-		const success, result = pcall(parseChunk, source, parseOptions)
-		const root = if success then result else nil
-		const lines = if success then token_end_line + if size > 0 and buffer.readu8(buff_data, size - 1) ~= 10 then 1 else 0 else 0
+-- from Parser.cpp:parseIf
+function Parser.parseIf(): Syntax.AstStatIf
+	const startLine, startColumn = TokenStartLine, TokenStartColumn
 
-		return success and #parseErrors == 0,
+	nextLexeme()
+
+	if TokenType == ReservedLocal or (TokenType == Name and TokenString == "const" and NextType == Name) then
+		return parseIfLocalCondition(startLine, startColumn)
+	end
+
+	const cond = Parser.parseExpr()
+
+	const matchThenType = TokenType
+	const matchThenLine, matchThenColumn = TokenStartLine, TokenStartColumn
+	const matchThenEndLine, matchThenEndColumn = TokenEndLine, TokenEndColumn
+
+	local thenLocation: Syntax.Location? = nil
+
+	if expectAndConsume(ReservedThen, "if statement") then
+		thenLocation = {
+			begin = vector.create(matchThenLine, matchThenColumn),
+			end_ = vector.create(matchThenEndLine, matchThenEndColumn),
+		}
+	end
+
+	const thenbody = parseBlock()
+
+	const elsebody, endLine, endColumn, elseLocation =
+		parseElseBody(thenbody, matchThenType, matchThenLine, matchThenColumn)
+
+	return {
+		kind = "StatIf",
+		location = {
+			begin = vector.create(startLine, startColumn),
+			end_ = vector.create(endLine, endColumn),
+		},
+		condition = cond,
+		thenbody = thenbody,
+		elsebody = elsebody,
+		thenLocation = thenLocation,
+		elseLocation = elseLocation,
+	} :: Syntax.AstStatIf
+end
+
+-- from Parser.cpp:parseIfElseExpr
+function Parser.parseIfElseExpr(): Syntax.AstExprIfElse
+	const startLine, startColumn = TokenStartLine, TokenStartColumn
+
+	nextLexeme()
+
+	if TokenType == ReservedLocal or (TokenType == Name and TokenString == "const" and NextType == Name) then
+		return parseIfElseExprLocalCondition(startLine, startColumn)
+	end
+
+	const condition = Parser.parseExpr()
+
+	local thenLine, thenColumn = -1, -1
+	const hasThen = expectAndConsume(ReservedThen, "if then else expression")
+
+	if hasThen then
+		thenLine, thenColumn = PreviousStartLine, PreviousStartColumn
+	end
+
+	const trueExpr = Parser.parseExpr()
+
+	const elseLine, elseColumn = TokenStartLine, TokenStartColumn
+	const falseExpr, hasElse, isElseIf = parseIfElseExprTail()
+
+	const node = {
+		kind = "ExprIfElse",
+		location = {
+			begin = vector.create(startLine, startColumn),
+			end_ = falseExpr.location.end_,
+		},
+		condition = condition,
+		hasThen = hasThen,
+		trueExpr = trueExpr,
+		hasElse = hasElse,
+		falseExpr = falseExpr,
+	} :: Syntax.AstExprIfElse
+
+	if StoreCstData then
+		node.cstNode = {
+			kind = "CstExprIfElse",
+			thenPosition = vector.create(thenLine, thenColumn),
+			elsePosition = vector.create(elseLine, elseColumn),
+			isElseIf = isElseIf,
+		}
+	end
+
+	return node
+end
+
+-- from Parser.cpp:Parser::parse
+function Parser.parse(source: string, options: Syntax.Options?): (boolean, Syntax.Result)
+	const parseOptions = options or {} :: Syntax.Options
+	const success, result = pcall(parseChunk, source, parseOptions)
+
+	if not success then
+		if type(result) == "string" then
+			error(result, 0)
+		end
+
+		if ParseErrors == EmptyArray then
+			ParseErrors = {}
+		end
+
+		table.insert(ParseErrors, result :: Syntax.ParseError)
+
+		return false,
 			{
-				root = if success then root else nil,
-				lines = lines,
-				commentLocations = commentLocations,
-				hotcomments = hotcomments,
-				errors = parseErrors,
+				root = nil,
+				lines = 0,
+				commentLocations = {},
+				hotcomments = {},
+				errors = ParseErrors,
 			}
-	end,
+	end
 
-	BraceType = BraceType,
-	QuoteStyle = QuoteStyle,
-	
-	UnaryOp = {
-		Not = 0,
-		Minus = 1,
-		Len = 2,
-	},
-	
-	BinaryOp = BinaryOp,
-	CstQuotes = CstQuotes,
-}
+	const lines = TokenEndLine + if SourceSize > 0 and buffer.readu8(SourceBuffer, SourceSize - 1) ~= 10 then 1 else 0
+
+	return #ParseErrors == 0,
+		{
+			root = result,
+			lines = lines,
+			commentLocations = CommentLocations,
+			hotcomments = HotComments,
+			errors = ParseErrors,
+		}
+end
+
+Parser.BraceType = BraceType
+Parser.QuoteStyle = QuoteStyle
+Parser.UnaryOp = UnaryOp
+Parser.BinaryOp = BinaryOp
+Parser.CstQuotes = CstQuotes
+
+return Parser

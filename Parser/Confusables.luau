@@ -1,6 +1,10 @@
 --!optimize 2
 --!strict
 
+--[[
+	Maps Unicode confusable codepoints to the ASCII text they imitate, from the Luau Confusables table.
+]]
+
 return {
 	[34] = '"',
 	[48] = "O",
