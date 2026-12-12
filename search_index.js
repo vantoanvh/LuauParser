@@ -1121,5 +1121,121 @@ window.SEARCH_INDEX = [
       "Type",
       "CST"
     ]
+  },
+  {
+    "name": "AstTableAccess",
+    "desc": "Access modifier string used by table properties and table indexers.",
+    "file": "core.html",
+    "tags": [
+      "Type"
+    ]
+  },
+  {
+    "name": "AstClassProperty",
+    "desc": "Property member stored inside a class declaration.",
+    "file": "ast.html",
+    "tags": [
+      "Class"
+    ]
+  },
+  {
+    "name": "AstClassMethod",
+    "desc": "Method member stored inside a class declaration.",
+    "file": "ast.html",
+    "tags": [
+      "Class"
+    ]
+  },
+  {
+    "name": "AstClassMember",
+    "desc": "Union of class member records stored by `AstStatClass.members`.",
+    "file": "ast.html",
+    "tags": [
+      "Class",
+      "Union"
+    ]
+  },
+  {
+    "name": "AstClassAccess",
+    "desc": "Access modifier string stored on class members.",
+    "file": "ast.html",
+    "tags": [
+      "Class",
+      "Type"
+    ]
+  },
+  {
+    "name": "AstStatClassDeclModifier",
+    "desc": "Modifier written before `class` in a class declaration.",
+    "file": "ast.html",
+    "tags": [
+      "Class",
+      "Type"
+    ]
+  },
+  {
+    "name": "AstStatClass",
+    "desc": "Class declaration statement behind the `userDefinedClasses` parse option, with `local`, `const` or `export` modifiers and optional `open` and `extends` syntax.",
+    "file": "ast.html",
+    "tags": [
+      "Statement",
+      "Class"
+    ]
+  },
+  {
+    "name": "CstAttr",
+    "desc": "CST payload for a bare attribute.",
+    "file": "cst.html",
+    "tags": [
+      "Attribute"
+    ]
+  },
+  {
+    "name": "CstParametrizedAttr",
+    "desc": "CST payload for an attribute with an argument list.",
+    "file": "cst.html",
+    "tags": [
+      "Attribute"
+    ]
+  },
+  {
+    "name": "CstAttrList",
+    "desc": "CST payload for an attribute list opened by `@[`.",
+    "file": "cst.html",
+    "tags": [
+      "Attribute"
+    ]
+  },
+  {
+    "name": "CstExprGroup",
+    "desc": "CST payload for a grouped expression.",
+    "file": "cst.html",
+    "tags": [
+      "Expression"
+    ]
+  },
+  {
+    "name": "CstStatIf",
+    "desc": "Token positions captured for an `if` statement with a conditional binding.",
+    "file": "cst.html",
+    "tags": [
+      "Statement"
+    ]
+  },
+  {
+    "name": "CstStatWhile",
+    "desc": "Token positions captured for a `while` statement with a conditional binding.",
+    "file": "cst.html",
+    "tags": [
+      "Statement"
+    ]
+  },
+  {
+    "name": "CstTypeGroup",
+    "desc": "CST payload for a grouped type.",
+    "file": "cst.html",
+    "tags": [
+      "Type"
+    ]
   }
 ];

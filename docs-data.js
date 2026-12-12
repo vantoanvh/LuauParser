@@ -1,6 +1,6 @@
 window.DOCS_DATA = {
   "title": "LuauParser Source Reference",
-  "generatedFrom": "`gh-pages/docs-data.js`, rewritten from `LuauParser/Syntax.luau` with enum facts from `LuauParser/init.luau` (Luau 0.735 parser surface).",
+  "generatedFrom": "`gh-pages/docs-data.js`, rewritten from `LuauParser/Syntax.luau` with enum facts from `LuauParser/init.luau` (Luau 0.750 parser surface).",
   "coverage": [
     "Every exported type from `LuauParser/Syntax.luau`.",
     "Descriptions rewritten from the actual stored fields instead of README-era prose.",
@@ -8,10 +8,10 @@ window.DOCS_DATA = {
     "Field-level notes derived from the typed shape and parser enums."
   ],
   "summary": {
-    "total": 133,
+    "total": 135,
     "views": {
       "overview": {
-        "count": 133
+        "count": 135
       },
       "core": {
         "count": 13,
@@ -19,14 +19,14 @@ window.DOCS_DATA = {
         "entries": 13
       },
       "ast": {
-        "count": 77,
+        "count": 78,
         "unions": 6,
-        "entries": 71
+        "entries": 72
       },
       "cst": {
-        "count": 43,
+        "count": 44,
         "unions": 0,
-        "entries": 43
+        "entries": 44
       }
     }
   },
@@ -49,23 +49,7 @@ window.DOCS_DATA = {
           "Value",
           "Description"
         ],
-        "rows": [
-          [
-            "x",
-            "number (f32)",
-            "0-based source line."
-          ],
-          [
-            "y",
-            "number (f32)",
-            "0-based source column."
-          ],
-          [
-            "z",
-            "number (f32)",
-            "Unused by the parser and currently zero."
-          ]
-        ]
+        "rows": []
       }
     },
     {
@@ -163,10 +147,6 @@ window.DOCS_DATA = {
           [
             "[AstExprConstantNumber](#astexprconstantnumber)",
             "Numeric literal expression with parsed value and lexer status."
-          ],
-          [
-            "[AstExprConstantInteger](#astexprconstantinteger)",
-            "Integer literal expression with parsed 64-bit word values and lexer status."
           ],
           [
             "[AstExprConstantString](#astexprconstantstring)",
@@ -633,6 +613,11 @@ window.DOCS_DATA = {
         ],
         "rows": [
           [
+            "cstNode",
+            "[CstAttr](#cstattr) | [CstParametrizedAttr](#cstparametrizedattr)?",
+            "Attached CstAttr | CstParametrizedAttr payload when storeCstData is enabled."
+          ],
+          [
             "kind",
             "\"Attr\"",
             "Tag string used for this attribute record."
@@ -780,6 +765,11 @@ window.DOCS_DATA = {
         ],
         "rows": [
           [
+            "cstNode",
+            "[CstExprGroup](#cstexprgroup)?",
+            "Attached CstExprGroup payload when storeCstData is enabled."
+          ],
+          [
             "kind",
             "\"ExprGroup\"",
             "Tag string used for this group expression."
@@ -915,60 +905,6 @@ window.DOCS_DATA = {
             "parseResult",
             "\"Ok\" | \"Imprecise\" | \"HexOverflow\" | \"BinOverflow\" | \"Malformed\"",
             "Numeric parse status preserved by this numeric literal expression."
-          ]
-        ]
-      }
-    },
-    {
-      "name": "AstExprConstantInteger",
-      "anchor": "astexprconstantinteger",
-      "group": "Expressions",
-      "category": "ast",
-      "badges": [
-        "AST"
-      ],
-      "tags": [
-        "Expression"
-      ],
-      "description": "Integer literal expression with parsed 64-bit word values and lexer status.",
-      "example": "local value = 123i\nlocal nextValue = 456i",
-      "table": {
-        "type": "fields",
-        "headers": [
-          "Field",
-          "Value",
-          "Description"
-        ],
-        "rows": [
-          [
-            "cstNode",
-            "[CstExprConstantInteger](#cstexprconstantinteger)?",
-            "Attached CstExprConstantInteger payload for this integer expression when storeCstData is enabled."
-          ],
-          [
-            "kind",
-            "\"ExprConstantInteger\"",
-            "Tag string used for this integer literal expression."
-          ],
-          [
-            "location",
-            "[Location](#location)",
-            "Source span covering this integer literal expression."
-          ],
-          [
-            "low",
-            "number",
-            "Low 32 bits of the parsed integer literal."
-          ],
-          [
-            "high",
-            "number",
-            "High 32 bits of the parsed integer literal."
-          ],
-          [
-            "parseResult",
-            "\"Ok\" | \"Imprecise\" | \"HexOverflow\" | \"BinOverflow\" | \"IntOverflow\" | \"Malformed\"",
-            "Numeric parse status preserved by this integer literal expression."
           ]
         ]
       }
@@ -1199,6 +1135,11 @@ window.DOCS_DATA = {
             "argLocation",
             "[Location](#location)",
             "Source span covering the argument list of this call expression."
+          ],
+          [
+            "tableCall",
+            "boolean",
+            "Whether this call used table-literal call syntax such as `f{...}`."
           ]
         ]
       }
@@ -1258,6 +1199,11 @@ window.DOCS_DATA = {
             "op",
             "number",
             "Indexer token kind recorded for this named index expression."
+          ],
+          [
+            "privateAccess",
+            "boolean",
+            "Whether this access reaches a private class field from inside a class method."
           ]
         ]
       }
@@ -1759,6 +1705,26 @@ window.DOCS_DATA = {
             "falseExpr",
             "[AstExpr](#astexpr)",
             "Expression evaluated when this if-expression condition is falsy."
+          ],
+          [
+            "conditionLocal",
+            "[AstLocal](#astlocal)?",
+            "Local bound by an `if local` or `if const` condition, if any."
+          ],
+          [
+            "conditionIsConst",
+            "boolean?",
+            "Whether the condition binding was declared with `const`."
+          ],
+          [
+            "conditionKeywordLocation",
+            "[Location](#location)?",
+            "Source span of the `local` or `const` keyword in the condition binding."
+          ],
+          [
+            "conditionEqualsLocation",
+            "[Location](#location)?",
+            "Source span of the `=` token in the condition binding."
           ]
         ]
       }
@@ -1932,6 +1898,11 @@ window.DOCS_DATA = {
         ],
         "rows": [
           [
+            "cstNode",
+            "CstStatIf?",
+            "Attached CstStatIf payload when storeCstData is enabled."
+          ],
+          [
             "kind",
             "\"StatIf\"",
             "Tag string used for this if statement."
@@ -1967,6 +1938,26 @@ window.DOCS_DATA = {
             "Source span covering the `else` or `elseif` keyword of this if statement."
           ],
           [
+            "conditionLocal",
+            "[AstLocal](#astlocal)?",
+            "Local bound by an `if local` or `if const` condition, if any."
+          ],
+          [
+            "conditionIsConst",
+            "boolean?",
+            "Whether the condition binding was declared with `const`."
+          ],
+          [
+            "conditionKeywordLocation",
+            "[Location](#location)?",
+            "Source span of the `local` or `const` keyword in the condition binding."
+          ],
+          [
+            "conditionEqualsLocation",
+            "[Location](#location)?",
+            "Source span of the `=` token in the condition binding."
+          ],
+          [
             "hasSemicolon",
             "boolean?",
             "Whether this if statement ended with a trailing semicolon in source."
@@ -1996,6 +1987,11 @@ window.DOCS_DATA = {
         ],
         "rows": [
           [
+            "cstNode",
+            "CstStatWhile?",
+            "Attached CstStatWhile payload when storeCstData is enabled."
+          ],
+          [
             "kind",
             "\"StatWhile\"",
             "Tag string used for this while statement."
@@ -2024,6 +2020,26 @@ window.DOCS_DATA = {
             "doLocation",
             "[Location](#location)",
             "Source span covering the `do` keyword of this while statement."
+          ],
+          [
+            "conditionLocal",
+            "[AstLocal](#astlocal)?",
+            "Local bound by an `if local` or `if const` condition, if any."
+          ],
+          [
+            "conditionIsConst",
+            "boolean?",
+            "Whether the condition binding was declared with `const`."
+          ],
+          [
+            "conditionKeywordLocation",
+            "[Location](#location)?",
+            "Source span of the `local` or `const` keyword in the condition binding."
+          ],
+          [
+            "conditionEqualsLocation",
+            "[Location](#location)?",
+            "Source span of the `=` token in the condition binding."
           ],
           [
             "hasSemicolon",
@@ -3079,7 +3095,7 @@ window.DOCS_DATA = {
         "Class"
       ],
       "description": "Property member stored inside a class declaration.",
-      "example": "class User\n    public name: string\n    public score: number\nend",
+      "example": "class User\n    public name: string\n    private score: number\nend",
       "table": {
         "type": "fields",
         "headers": [
@@ -3117,6 +3133,11 @@ window.DOCS_DATA = {
             "type",
             "[AstType](#asttype)?",
             "Optional declared type for this class property."
+          ],
+          [
+            "access",
+            "[AstClassAccess](#astclassaccess)",
+            "Whether this class member is public or private."
           ]
         ]
       }
@@ -3171,6 +3192,11 @@ window.DOCS_DATA = {
             "func",
             "[AstExprFunction](#astexprfunction)",
             "Function body stored for this class method."
+          ],
+          [
+            "access",
+            "[AstClassAccess](#astclassaccess)",
+            "Whether this class member is public or private."
           ]
         ]
       }
@@ -3203,6 +3229,78 @@ window.DOCS_DATA = {
           [
             "[AstClassMethod](#astclassmethod)",
             "Method member inside a class declaration."
+          ]
+        ]
+      }
+    },
+    {
+      "name": "AstClassAccess",
+      "anchor": "astclassaccess",
+      "group": "Classes",
+      "category": "ast",
+      "badges": [
+        "AST"
+      ],
+      "tags": [
+        "Class",
+        "Type"
+      ],
+      "description": "Access modifier string stored on class members.",
+      "example": "local access: AstClassAccess = \"Public\"\nlocal hidden: AstClassAccess = \"Private\"",
+      "table": {
+        "type": "members",
+        "headers": [
+          "Member",
+          "Description"
+        ],
+        "rows": [
+          [
+            "\"Public\"",
+            "Member declared with `public` or without an access modifier."
+          ],
+          [
+            "\"Private\"",
+            "Member declared with `private`, or named with a leading underscore."
+          ]
+        ]
+      }
+    },
+    {
+      "name": "AstStatClassDeclModifier",
+      "anchor": "aststatclassdeclmodifier",
+      "group": "Classes",
+      "category": "ast",
+      "badges": [
+        "AST"
+      ],
+      "tags": [
+        "Class",
+        "Type"
+      ],
+      "description": "Modifier written before `class` in a class declaration.",
+      "example": "local modifier: AstStatClassDeclModifier = \"Export\"",
+      "table": {
+        "type": "members",
+        "headers": [
+          "Member",
+          "Description"
+        ],
+        "rows": [
+          [
+            "\"None\"",
+            "Plain `class` declaration."
+          ],
+          [
+            "\"Local\"",
+            "`local class` declaration."
+          ],
+          [
+            "\"Const\"",
+            "`const class` declaration."
+          ],
+          [
+            "\"Export\"",
+            "`export class` declaration."
           ]
         ]
       }
@@ -3364,8 +3462,8 @@ window.DOCS_DATA = {
         "Statement",
         "Class"
       ],
-      "description": "Class declaration statement behind the user-defined class rollout flag, including optional `open` and `extends` syntax.",
-      "example": "open class User extends Base\n    public name: string\n\n    function getName(self)\n        return self.name\n    end\nend",
+      "description": "Class declaration statement behind the `userDefinedClasses` parse option, with `local`, `const` or `export` modifiers and optional `open` and `extends` syntax.",
+      "example": "export class User extends Base\n    public name: string\n    private score: number\n\n    function getName(self)\n        return self.name\n    end\nend",
       "table": {
         "type": "fields",
         "headers": [
@@ -3385,9 +3483,14 @@ window.DOCS_DATA = {
             "Source span covering this class declaration."
           ],
           [
-            "name",
-            "[AstLocal](#astlocal)",
-            "Local binding created for the class name."
+            "exprName",
+            "[AstExpr](#astexpr)?",
+            "Class reference expression naming an `export class` or other expression-named declaration."
+          ],
+          [
+            "localName",
+            "[AstLocal](#astlocal)?",
+            "Local binding created for a `local class` or `const class` declaration."
           ],
           [
             "super",
@@ -3400,9 +3503,9 @@ window.DOCS_DATA = {
             "Class members stored in source order."
           ],
           [
-            "exported",
-            "boolean",
-            "Whether this class declaration was exported."
+            "declModifier",
+            "[AstStatClassDeclModifier](#aststatclassdeclmodifier)",
+            "Declaration modifier written before `class`."
           ],
           [
             "open",
@@ -3916,6 +4019,11 @@ window.DOCS_DATA = {
         ],
         "rows": [
           [
+            "cstNode",
+            "[CstTypeSingletonString](#csttypesingletonstring)?",
+            "Attached CstTypeSingletonString payload when storeCstData is enabled."
+          ],
+          [
             "kind",
             "\"TypeSingletonString\"",
             "Tag string used for this singleton string type."
@@ -3954,6 +4062,11 @@ window.DOCS_DATA = {
           "Description"
         ],
         "rows": [
+          [
+            "cstNode",
+            "[CstTypeGroup](#csttypegroup)?",
+            "Attached CstTypeGroup payload when storeCstData is enabled."
+          ],
           [
             "kind",
             "\"TypeGroup\"",
@@ -4225,6 +4338,11 @@ window.DOCS_DATA = {
             "colonPosition",
             "[Position](#position)?",
             "Source position recorded for colon on this binding record."
+          ],
+          [
+            "isConst",
+            "boolean?",
+            "Whether this binding was declared with `const`."
           ]
         ]
       }
@@ -4379,6 +4497,11 @@ window.DOCS_DATA = {
         ],
         "rows": [
           [
+            "kind",
+            "\"CstAttrList\"",
+            "Tag string used for this attrlist."
+          ],
+          [
             "atBracketPosition",
             "[Position](#position)",
             "Source position of the `@[` opener."
@@ -4460,40 +4583,6 @@ window.DOCS_DATA = {
             "value",
             "string?",
             "Original numeric token text preserved by this CST payload."
-          ]
-        ]
-      }
-    },
-    {
-      "name": "CstExprConstantInteger",
-      "anchor": "cstexprconstantinteger",
-      "group": "CST Expressions",
-      "category": "cst",
-      "badges": [
-        "CST"
-      ],
-      "tags": [
-        "Expression"
-      ],
-      "description": "CST payload for an integer literal expression.",
-      "example": "local value = 123i\nlocal nextValue = 456i",
-      "table": {
-        "type": "fields",
-        "headers": [
-          "Field",
-          "Value",
-          "Description"
-        ],
-        "rows": [
-          [
-            "kind",
-            "\"CstExprConstantInteger\"",
-            "Tag string used for this integer literal CST payload."
-          ],
-          [
-            "value",
-            "string?",
-            "Original integer token text preserved by this CST payload."
           ]
         ]
       }
@@ -4709,6 +4798,11 @@ window.DOCS_DATA = {
             "kind",
             "\"CstExprFunction\"",
             "Tag string used for this function expression CST payload."
+          ],
+          [
+            "attrLists",
+            "{ [CstAttrList](#cstattrlist) }",
+            "Attribute list CST payloads in source order."
           ],
           [
             "functionKeywordPosition",
@@ -4949,6 +5043,11 @@ window.DOCS_DATA = {
             "isElseIf",
             "boolean",
             "is else if value stored by this if else expression CST payload."
+          ],
+          [
+            "annotationColonPosition",
+            "[Position](#position)?",
+            "Source position of the colon before the condition binding's type annotation."
           ]
         ]
       }
@@ -5227,6 +5326,74 @@ window.DOCS_DATA = {
       }
     },
     {
+      "name": "CstStatIf",
+      "anchor": "cststatif",
+      "group": "CST Statements",
+      "category": "cst",
+      "badges": [
+        "CST"
+      ],
+      "tags": [
+        "Statement"
+      ],
+      "description": "Token positions captured for an `if` statement with a conditional binding.",
+      "example": "if local value: number = compute() then\n    print(value)\nend",
+      "table": {
+        "type": "fields",
+        "headers": [
+          "Field",
+          "Value",
+          "Description"
+        ],
+        "rows": [
+          [
+            "kind",
+            "\"CstStatIf\"",
+            "Tag string used for this if statement CST payload."
+          ],
+          [
+            "annotationColonPosition",
+            "[Position](#position)?",
+            "Source position of the colon before the condition binding's type annotation."
+          ]
+        ]
+      }
+    },
+    {
+      "name": "CstStatWhile",
+      "anchor": "cststatwhile",
+      "group": "CST Statements",
+      "category": "cst",
+      "badges": [
+        "CST"
+      ],
+      "tags": [
+        "Statement"
+      ],
+      "description": "Token positions captured for a `while` statement with a conditional binding.",
+      "example": "while local item: number = next() do\n    print(item)\nend",
+      "table": {
+        "type": "fields",
+        "headers": [
+          "Field",
+          "Value",
+          "Description"
+        ],
+        "rows": [
+          [
+            "kind",
+            "\"CstStatWhile\"",
+            "Tag string used for this while statement CST payload."
+          ],
+          [
+            "annotationColonPosition",
+            "[Position](#position)?",
+            "Source position of the colon before the condition binding's type annotation."
+          ]
+        ]
+      }
+    },
+    {
       "name": "CstStatForIn",
       "anchor": "cststatforin",
       "group": "CST Statements",
@@ -5375,6 +5542,11 @@ window.DOCS_DATA = {
             "Tag string used for this function statement CST payload."
           ],
           [
+            "attrLists",
+            "{ [CstAttrList](#cstattrlist) }",
+            "Attribute list CST payloads in source order."
+          ],
+          [
             "functionKeywordPosition",
             "[Position](#position)",
             "Source position recorded for function keyword on this function statement CST payload."
@@ -5407,6 +5579,11 @@ window.DOCS_DATA = {
             "kind",
             "\"CstStatLocalFunction\"",
             "Tag string used for this local function statement CST payload."
+          ],
+          [
+            "attrLists",
+            "{ [CstAttrList](#cstattrlist) }",
+            "Attribute list CST payloads in source order."
           ],
           [
             "localKeywordPosition",
@@ -6208,6 +6385,11 @@ window.DOCS_DATA = {
             "Optional flag that allows this parser options record to collect beyond the normal parse-error cap."
           ],
           [
+            "userDefinedClasses",
+            "boolean?",
+            "Enables parsing of `class` declarations and `private` or `public` members."
+          ],
+          [
             "parseFragment",
             "{ localMap: { [string]: [AstLocal](#astlocal)? }, localStack: { [AstLocal](#astlocal)? }, resumePosition: [Position](#position), }?",
             "Resume-state payload used when this parser options record continues parsing from an existing local environment."
@@ -6335,7 +6517,7 @@ window.DOCS_DATA = {
         "Internal"
       ],
       "description": "Small internal parser state record for active function parsing.",
-      "example": "local outerState: FunctionState = { vararg = false, loopDepth = 0 }\nlocal innerState: FunctionState = { vararg = true, loopDepth = 1 }",
+      "example": "local outerState: FunctionState = { Vararg = false, LoopDepth = 0 }\nlocal innerState: FunctionState = { Vararg = true, LoopDepth = 1 }",
       "table": {
         "type": "fields",
         "headers": [
@@ -6345,12 +6527,12 @@ window.DOCS_DATA = {
         ],
         "rows": [
           [
-            "vararg",
+            "Vararg",
             "boolean",
             "Whether this function-state record represents a vararg function scope."
           ],
           [
-            "loopDepth",
+            "LoopDepth",
             "number",
             "Loop nesting depth stored by this function-state record."
           ]
